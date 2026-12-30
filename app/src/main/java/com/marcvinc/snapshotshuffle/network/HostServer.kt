@@ -39,13 +39,25 @@ class HostServer(
     private val imagesDir = File(cacheDir, "uploaded_images").apply {
         if(!exists()) mkdirs()
     }
+    private val lifecycleLock = Any()
+
     private val _isRunning = MutableStateFlow(false)
     val isRunning = _isRunning.asStateFlow()
 
-    fun start() {
-        if (server != null) return
+    private val _serverError = MutableStateFlow<String?>(null)
+    val serverError = _serverError.asStateFlow()
 
-        server = embeddedServer(CIO, port = port, host = "0.0.0.0") {
+    fun start(hostPlayerId: String? = null, hostName: String? = null) {
+        synchronized(lifecycleLock) {
+            if (server != null) return
+            _serverError.value = null
+            if (hostPlayerId != null && hostName != null) {
+                gameEngine.clear()
+                gameEngine.joinPlayer(hostPlayerId, hostName)
+            }
+
+            try {
+                server = embeddedServer(CIO, port = port, host = "0.0.0.0") {
             install(WebSockets) {
                 pingPeriod = Duration.ofSeconds(15)
                 timeout = Duration.ofSeconds(15)
@@ -123,9 +135,20 @@ class HostServer(
                     }
                 }
             }
-        }.start(wait = false)
+                }.start(wait = false)
 
-        _isRunning.value = true
+                _isRunning.value = true
+            } catch (e: Exception) {
+                server = null
+                _isRunning.value = false
+                _serverError.value = e.message ?: "Nem sikerült elindítani a szervert"
+            }
+        }
+    }
+
+    suspend fun startGame() {
+        val newState = gameEngine.startUploading()
+        broadcastState(newState)
     }
 
     private suspend fun handleClientMessage(session: DefaultWebSocketServerSession, rawJson: String) {
@@ -168,10 +191,14 @@ class HostServer(
     }
 
     fun stop() {
-        server?.stop(gracePeriodMillis = 500, timeoutMillis = 1000)
-        server = null
-        sessions.clear()
-        _isRunning.value = false
+        synchronized(lifecycleLock) {
+            server?.stop(gracePeriodMillis = 500, timeoutMillis = 1000)
+            server = null
+            sessions.clear()
+            gameEngine.clear()
+            _isRunning.value = false
+            _serverError.value = null
+        }
     }
 
     companion object {

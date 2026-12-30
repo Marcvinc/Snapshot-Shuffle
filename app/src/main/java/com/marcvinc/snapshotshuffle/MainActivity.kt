@@ -2,19 +2,12 @@ package com.marcvinc.snapshotshuffle
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -22,16 +15,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.dp
+import com.marcvinc.snapshotshuffle.model.Player
 import com.marcvinc.snapshotshuffle.network.HostServer
+import com.marcvinc.snapshotshuffle.ui.MockData
+import com.marcvinc.snapshotshuffle.ui.Screen
+import com.marcvinc.snapshotshuffle.ui.screens.HomeScreen
+import com.marcvinc.snapshotshuffle.ui.screens.JoinScreen
+import com.marcvinc.snapshotshuffle.ui.screens.LobbyScreen
 import com.marcvinc.snapshotshuffle.ui.theme.SnapshotShuffleTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
-
 
 class MainActivity : ComponentActivity() {
 
@@ -39,16 +34,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        hostServer = HostServer(cacheDir = cacheDir,port = 5000)
+        hostServer = HostServer(cacheDir = cacheDir, port = 5000)
         enableEdgeToEdge()
         setContent {
-            MaterialTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    ServerTestScreen(hostServer = hostServer)
-                }
+            SnapshotShuffleTheme {
+                SnapshotShuffleApp(hostServer = hostServer)
             }
         }
     }
@@ -62,50 +52,114 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun ServerTestScreen(hostServer: HostServer) {
-    val isRunning by hostServer.isRunning.collectAsState()
+private fun SnapshotShuffleApp(hostServer: HostServer) {
     val scope = rememberCoroutineScope()
-    var ipAddress by remember { mutableStateOf(HostServer.getLocalIpAddress() ?: "Nem található") }
+    val isServerRunning by hostServer.isRunning.collectAsState()
+    val serverError by hostServer.serverError.collectAsState()
+    val gameState by hostServer.gameState.collectAsState()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = if (isRunning) "Szerver FUT" else "Szerver LEÁLLÍTVA",
-            style = MaterialTheme.typography.headlineMedium,
-            color = if (isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-        )
+    var currentScreen by remember { mutableStateOf<Screen>(Screen.Home) }
+    var playerName by remember { mutableStateOf("") }
+    var discoveredHosts by remember { mutableStateOf(MockData.hosts) }
+    var isScanning by remember { mutableStateOf(false) }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (isRunning) {
-            Text(text = "Nyisd meg a böngészőben:")
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "http://$ipAddress:5000/ping",
-                style = MaterialTheme.typography.titleMedium
-            )
-        }
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Button(
-            onClick = {
-                scope.launch(Dispatchers.IO) {
-                    if (isRunning) {
-                        hostServer.stop()
-                    } else {
-                        ipAddress = HostServer.getLocalIpAddress() ?: "Nem található"
-                        hostServer.start()
-                    }
-                }
+    val leaveToHome: () -> Unit = {
+        val leavingHostLobby = (currentScreen as? Screen.Lobby)?.isHost == true
+        currentScreen = Screen.Home
+        if (leavingHostLobby) {
+            scope.launch(Dispatchers.IO) {
+                hostServer.stop()
             }
-        ) {
-            Text(text = if (isRunning) "Szerver leállítása" else "Host indítása")
+        }
+    }
+
+    BackHandler(enabled = currentScreen != Screen.Home) {
+        leaveToHome()
+    }
+
+    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+        val screenModifier = Modifier.padding(innerPadding)
+
+        when (val screen = currentScreen) {
+            Screen.Home -> {
+                HomeScreen(
+                    playerName = playerName,
+                    onPlayerNameChange = { playerName = it },
+                    onHostClick = {
+                        val displayName = playerName.trim().ifEmpty { "Host" }
+                        val ip = HostServer.getLocalIpAddress() ?: "Nem található"
+                        currentScreen = Screen.Lobby(
+                            isHost = true,
+                            roomName = "$displayName szobája",
+                            hostAddress = "$ip:5000",
+                        )
+                        scope.launch(Dispatchers.IO) {
+                            hostServer.start(
+                                hostPlayerId = "host",
+                                hostName = "$displayName (Host)",
+                            )
+                        }
+                    },
+                    onJoinClick = {
+                        currentScreen = Screen.Join
+                    },
+                    modifier = screenModifier,
+                )
+            }
+
+            Screen.Join -> {
+                JoinScreen(
+                    hosts = discoveredHosts,
+                    isScanning = isScanning,
+                    onHostSelected = { host ->
+                        currentScreen = Screen.Lobby(
+                            isHost = false,
+                            roomName = host.name,
+                            hostAddress = "${host.ipAddress}:${host.port}",
+                        )
+                    },
+                    onRefreshClick = {
+                        scope.launch {
+                            isScanning = true
+                            // TODO: valódi LAN host-keresés bekötése
+                            delay(600)
+                            discoveredHosts = MockData.hosts
+                            isScanning = false
+                        }
+                    },
+                    onBackClick = leaveToHome,
+                    modifier = screenModifier,
+                )
+            }
+
+            is Screen.Lobby -> {
+                val displayName = playerName.trim().ifEmpty {
+                    if (screen.isHost) "Host" else "Játékos"
+                }
+                val players = if (screen.isHost) {
+                    gameState.players
+                } else {
+                    MockData.players + Player(id = "me", name = "$displayName (Te)")
+                }
+
+                LobbyScreen(
+                    isHost = screen.isHost,
+                    roomName = screen.roomName,
+                    hostAddress = screen.hostAddress,
+                    isServerRunning = isServerRunning,
+                    serverError = serverError,
+                    players = players,
+                    onStartGameClick = {
+                        if (screen.isHost) {
+                            scope.launch(Dispatchers.IO) {
+                                hostServer.startGame()
+                            }
+                        }
+                    },
+                    onLeaveClick = leaveToHome,
+                    modifier = screenModifier,
+                )
+            }
         }
     }
 }

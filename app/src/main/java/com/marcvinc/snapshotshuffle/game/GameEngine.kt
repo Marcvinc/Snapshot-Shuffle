@@ -97,6 +97,15 @@ class GameEngine {
         return emitState(phase = GamePhase.LOBBY, round = null)
     }
 
+    @Synchronized
+    fun clear(): GameState {
+        playersMap.clear()
+        uploadedPhotos.clear()
+        shuffledDeck = emptyList()
+        currentDeckIndex = -1
+        return emitState(phase = GamePhase.LOBBY, round = null)
+    }
+
     private fun startCurrentRound(): GameState {
         val photo = shuffledDeck[currentDeckIndex]
         playersMap.replaceAll { _, player ->
