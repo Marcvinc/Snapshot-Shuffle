@@ -1,5 +1,9 @@
 package com.marcvinc.snapshotshuffle.network
 
+import com.marcvinc.snapshotshuffle.game.GameEngine
+import com.marcvinc.snapshotshuffle.model.ClientMessage
+import com.marcvinc.snapshotshuffle.model.GameState
+import com.marcvinc.snapshotshuffle.model.ServerMessage
 import io.ktor.http.*
 import io.ktor.http.content.*
 import io.ktor.server.application.*
@@ -18,13 +22,18 @@ import java.net.NetworkInterface
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArraySet
-
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 class HostServer(
     private val cacheDir: File,
     private val port: Int = 5000) {
 
     private var server: ApplicationEngine? = null
     private val sessions = CopyOnWriteArraySet<DefaultWebSocketServerSession>()
+
+    private val gameEngine = GameEngine()
+    val gameState = gameEngine.state
+    private val json = Json { ignoreUnknownKeys = true }
 
     //Beérkezett képek mentése játék idejére
     private val imagesDir = File(cacheDir, "uploaded_images").apply {
@@ -76,8 +85,11 @@ class HostServer(
                     }
 
                     if (savedImageId != null) {
-                        // Értesítjük a szobát, hogy valaki feltöltött egy képet
-                        broadcast("""{"type":"IMAGE_UPLOADED","playerId":"${playerId ?: "unknown"}","imageId":"$savedImageId"}""")
+                        val finalPlayerId = playerId
+                        if (!finalPlayerId.isNullOrBlank()) {
+                            val newState = gameEngine.registerUpload(finalPlayerId, savedImageId!!)
+                            broadcastState(newState)
+                        }
                         call.respond(HttpStatusCode.OK, """{"imageId":"$savedImageId"}""")
                     } else {
                         call.respond(HttpStatusCode.BadRequest, "Nem érkezett képfájl")
@@ -98,12 +110,12 @@ class HostServer(
                 webSocket("/game") {
                     sessions.add(this)
                     try {
-                        send(Frame.Text("""{"type":"CONNECTED","message":"Üdv a szobában!"}"""))
+                        // Csatlakozáskor egyből megkapja az aktuális állapotot
+                        sendState(this, gameEngine.state.value)
                         for (frame in incoming) {
                             if (frame is Frame.Text) {
                                 val text = frame.readText()
-                                // Később itt dolgozzuk fel a ClientMessage-eket
-                                broadcast(text)
+                                handleClientMessage(this, frame.readText())
                             }
                         }
                     } finally {
@@ -115,6 +127,34 @@ class HostServer(
 
         _isRunning.value = true
     }
+
+    private suspend fun handleClientMessage(session: DefaultWebSocketServerSession, rawJson: String) {
+        try {
+            val msg = json.decodeFromString<ClientMessage>(rawJson)
+            val newState = when (msg) {
+                is ClientMessage.Join -> gameEngine.joinPlayer(msg.playerId, msg.name)
+                is ClientMessage.StartGame -> gameEngine.startUploading()
+                is ClientMessage.SubmitGuess -> gameEngine.submitGuess(msg.playerId, msg.guessedPlayerId)
+                is ClientMessage.NextRound -> gameEngine.nextRound()
+                is ClientMessage.RestartGame -> gameEngine.restartGame()
+            }
+            broadcastState(newState)
+        } catch (e: Exception) {
+            val err = ServerMessage.Error(e.message ?: "Érvénytelen üzenet")
+            session.send(Frame.Text(json.encodeToString<ServerMessage>(err)))
+        }
+    }
+
+    private suspend fun sendState(session: DefaultWebSocketServerSession, state: GameState) {
+        val payload = json.encodeToString<ServerMessage>(ServerMessage.StateUpdate(state))
+        session.send(Frame.Text(payload))
+    }
+
+    private suspend fun broadcastState(state: GameState) {
+        val payload = json.encodeToString<ServerMessage>(ServerMessage.StateUpdate(state))
+        broadcast(payload)
+    }
+
 
     suspend fun broadcast(message: String) {
         val frame = Frame.Text(message)
