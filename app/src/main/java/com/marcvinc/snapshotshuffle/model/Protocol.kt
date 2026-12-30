@@ -7,7 +7,8 @@ enum class GamePhase{
     LOBBY,
     DRAFT,
     GUESSING,
-    REVEAL
+    ROUND_RESULT,
+    FINAL_RESULTS
 }
 
 @Serializable
@@ -16,22 +17,49 @@ data class Player(
     val name: String,
     val score: Int = 0,
     val streak: Int = 0,
-    val hasSubmitted: Boolean = false
+    val hasSubmitted: Boolean = false,
+    val currentGuessPlayerId: String? = null
+)
+@Serializable
+data class RoundInfo(
+    val roundNumber: Int,
+    val totalRounds: Int,
+    val imageId: String,
+    val correctPlayerId: String? = null // Csak ROUND_RESULT fázisban töltjük ki!
 )
 
+// Ez az egyetlen állapot, amit a Host folyamatosan szinkronizál minden klienssel.
 @Serializable
 data class GameState(
     val phase: GamePhase = GamePhase.LOBBY,
     val players: List<Player> = emptyList(),
-    val currentImageId: String? = null
+    val currentRound: RoundInfo? = null,
+    val errorMessage: String? = null
 )
 
 @Serializable
-data class ClientMessage(
-    val type: String, // pl. "JOIN", "SUBMIT_READY", "VOTE"
-    val playerId: String,
-    val payload: String = ""
-)
-class Protocol {
+sealed class ClientMessage{
+    @Serializable
+    data class Join(val playerId: String, val name: String) : ClientMessage()
 
+    @Serializable
+    data object StartGame : ClientMessage()
+
+    @Serializable
+    data class SubmitGuess(val playerId: String, val guessedPlayerId: String) : ClientMessage()
+
+    @Serializable
+    data object NextRound : ClientMessage()
+
+    @Serializable
+    data object RestartGame : ClientMessage()
+}
+
+@Serializable
+sealed class ServerMessage {
+    @Serializable
+    data class StateUpdate(val state: GameState) : ServerMessage()
+
+    @Serializable
+    data class Error(val message: String) : ServerMessage()
 }

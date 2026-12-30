@@ -35,10 +35,11 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
-    private val hostServer = HostServer(port = 5000)
+    private lateinit var hostServer: HostServer
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        hostServer = HostServer(cacheDir = cacheDir,port = 5000)
         enableEdgeToEdge()
         setContent {
             MaterialTheme {
@@ -54,7 +55,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        hostServer.stop()
+        if (::hostServer.isInitialized) {
+            hostServer.stop()
+        }
     }
 }
 
