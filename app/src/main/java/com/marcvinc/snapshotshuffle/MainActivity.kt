@@ -20,6 +20,7 @@ import com.marcvinc.snapshotshuffle.model.Player
 import com.marcvinc.snapshotshuffle.network.HostServer
 import com.marcvinc.snapshotshuffle.ui.MockData
 import com.marcvinc.snapshotshuffle.ui.Screen
+import com.marcvinc.snapshotshuffle.ui.screens.DraftScreen
 import com.marcvinc.snapshotshuffle.ui.screens.HomeScreen
 import com.marcvinc.snapshotshuffle.ui.screens.JoinScreen
 import com.marcvinc.snapshotshuffle.ui.screens.LobbyScreen
@@ -63,6 +64,9 @@ private fun SnapshotShuffleApp(hostServer: HostServer) {
     var discoveredHosts by remember { mutableStateOf(MockData.hosts) }
     var isScanning by remember { mutableStateOf(false) }
 
+    var draftPhotos by remember { mutableStateOf(MockData.randomDraftPhotos()) }
+    var selectedDraftSlots by remember { mutableStateOf(emptySet<Int>()) }
+
     val leaveToHome: () -> Unit = {
         val leavingHostLobby = (currentScreen as? Screen.Lobby)?.isHost == true
         currentScreen = Screen.Home
@@ -73,8 +77,15 @@ private fun SnapshotShuffleApp(hostServer: HostServer) {
         }
     }
 
+    val handleBack: () -> Unit = {
+        when (val screen = currentScreen) {
+            is Screen.Draft -> currentScreen = screen.lobby
+            else -> leaveToHome()
+        }
+    }
+
     BackHandler(enabled = currentScreen != Screen.Home) {
-        leaveToHome()
+        handleBack()
     }
 
     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
@@ -150,6 +161,9 @@ private fun SnapshotShuffleApp(hostServer: HostServer) {
                     serverError = serverError,
                     players = players,
                     onStartGameClick = {
+                        draftPhotos = MockData.randomDraftPhotos()
+                        selectedDraftSlots = emptySet()
+                        currentScreen = Screen.Draft(lobby = screen)
                         if (screen.isHost) {
                             scope.launch(Dispatchers.IO) {
                                 hostServer.startGame()
@@ -157,6 +171,39 @@ private fun SnapshotShuffleApp(hostServer: HostServer) {
                         }
                     },
                     onLeaveClick = leaveToHome,
+                    modifier = screenModifier,
+                )
+            }
+
+            is Screen.Draft -> {
+                DraftScreen(
+                    photos = draftPhotos,
+                    selectedSlotIds = selectedDraftSlots,
+                    onPhotoToggleSelect = { slotId ->
+                        selectedDraftSlots = if (slotId in selectedDraftSlots) {
+                            selectedDraftSlots - slotId
+                        } else {
+                            selectedDraftSlots + slotId
+                        }
+                    },
+                    onRegenerateAllClick = {
+                        draftPhotos = MockData.randomDraftPhotos()
+                        selectedDraftSlots = emptySet()
+                    },
+                    onRegenerateSelectedClick = {
+                        draftPhotos = draftPhotos.map { photo ->
+                            if (photo.slotId in selectedDraftSlots) {
+                                MockData.replaceDraftPhoto(photo)
+                            } else {
+                                photo
+                            }
+                        }
+                        selectedDraftSlots = emptySet()
+                    },
+                    onAcceptClick = {
+                        // Egyelőre nem csinál semmit
+                    },
+                    onBackClick = { currentScreen = screen.lobby },
                     modifier = screenModifier,
                 )
             }

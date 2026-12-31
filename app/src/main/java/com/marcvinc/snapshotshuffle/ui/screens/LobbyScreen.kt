@@ -127,7 +127,8 @@ fun LobbyScreen(
         if (isHost) {
             Button(
                 onClick = onStartGameClick,
-                enabled = players.size >= 2,
+                // TODO: visszaállítani players.size >= 2-re, ha már több telefonnal tesztelitek
+                enabled = players.isNotEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
