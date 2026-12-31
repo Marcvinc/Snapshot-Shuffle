@@ -26,7 +26,18 @@ class GameEngine {
     @Synchronized
     fun joinPlayer(playerId: String, name: String): GameState {
         if (_state.value.phase != GamePhase.LOBBY) return _state.value
-        playersMap[playerId] = Player(id = playerId, name = name.trim().ifEmpty { "Játékos" })
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) {
+            return emitState(errorMessage = "A játékosnév megadása kötelező.")
+        }
+        playersMap[playerId] = Player(id = playerId, name = trimmedName)
+        return emitState()
+    }
+
+    @Synchronized
+    fun leavePlayer(playerId: String): GameState {
+        if (playersMap.remove(playerId) == null) return _state.value
+        uploadedPhotos.removeAll { it.ownerPlayerId == playerId }
         return emitState()
     }
 
@@ -77,15 +88,26 @@ class GameEngine {
     fun submitGuess(playerId: String, guessedPlayerId: String): GameState {
         val player = playersMap[playerId] ?: return _state.value
         if (_state.value.phase != GamePhase.GUESSING) return _state.value
+        val deadline = _state.value.currentRound?.votingDeadlineEpochMillis ?: return _state.value
+        val submittedAt = System.currentTimeMillis()
+        if (submittedAt >= deadline) return evaluateRound()
 
-        playersMap[playerId] = player.copy(currentGuessPlayerId = guessedPlayerId)
-
-        // Ha mindenki tippelt, értékeljük a kört
+        playersMap[playerId] = player.copy(
+            currentGuessPlayerId = guessedPlayerId,
+            currentGuessSubmittedAtEpochMillis = submittedAt,
+        )
+        val updatedState = emitState()
         return if (playersMap.values.all { it.currentGuessPlayerId != null }) {
             evaluateRound()
         } else {
-            emitState()
+            updatedState
         }
+    }
+
+    @Synchronized
+    fun finishGuessingRound(): GameState {
+        if (_state.value.phase != GamePhase.GUESSING) return _state.value
+        return evaluateRound()
     }
 
     @Synchronized
@@ -106,7 +128,13 @@ class GameEngine {
         shuffledDeck = emptyList()
         currentDeckIndex = -1
         playersMap.replaceAll { _, player ->
-            player.copy(score = 0, streak = 0, hasSubmitted = false, currentGuessPlayerId = null)
+            player.copy(
+                score = 0,
+                streak = 0,
+                hasSubmitted = false,
+                currentGuessPlayerId = null,
+                currentGuessSubmittedAtEpochMillis = null,
+            )
         }
         return emitState(phase = GamePhase.LOBBY, round = null)
     }
@@ -133,7 +161,10 @@ class GameEngine {
         }
 
         playersMap.replaceAll { _, player ->
-            player.copy(currentGuessPlayerId = null)
+            player.copy(
+                currentGuessPlayerId = null,
+                currentGuessSubmittedAtEpochMillis = null,
+            )
         }
         val roundInfo = RoundInfo(
             roundNumber = currentDeckIndex + 1,
@@ -141,18 +172,27 @@ class GameEngine {
             imageId = photo.imageId,
             correctPlayerId = null, // Még titkos!
             optionPlayerIds = options,
+            votingDeadlineEpochMillis = System.currentTimeMillis() + VOTING_DURATION_MILLIS,
         )
         return emitState(phase = GamePhase.GUESSING, round = roundInfo)
     }
 
     private fun evaluateRound(): GameState {
         val currentPhoto = shuffledDeck[currentDeckIndex]
+        val votingDeadline = _state.value.currentRound?.votingDeadlineEpochMillis ?: 0L
         playersMap.replaceAll { _, player ->
             val isCorrect = player.currentGuessPlayerId == currentPhoto.ownerPlayerId
             if (isCorrect) {
                 val newStreak = player.streak + 1
+                val submittedAt = player.currentGuessSubmittedAtEpochMillis
+                val remainingMillis = submittedAt?.let {
+                    (votingDeadline - it).coerceIn(0L, VOTING_DURATION_MILLIS)
+                } ?: 0L
+                val speedBonus = (
+                    remainingMillis * MAX_SPEED_BONUS / VOTING_DURATION_MILLIS
+                    ).toInt()
                 player.copy(
-                    score = player.score + 100 + (newStreak - 1) * 20,
+                    score = player.score + 100 + (newStreak - 1) * 20 + speedBonus,
                     streak = newStreak,
                 )
             } else {
@@ -183,5 +223,10 @@ class GameEngine {
         )
         _state.value = newState
         return newState
+    }
+
+    companion object {
+        const val VOTING_DURATION_MILLIS = 10_000L
+        const val MAX_SPEED_BONUS = 50
     }
 }

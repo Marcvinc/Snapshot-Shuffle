@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -104,9 +105,9 @@ fun RoundResultScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Játékosok eredményei és pontszámai
+        // Játékosonkénti tippek
         Text(
-            text = "Pontszámok",
+            text = "Tippek",
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.align(Alignment.Start),
         )
@@ -119,10 +120,13 @@ fun RoundResultScreen(
                 .weight(0.8f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(items = players.sortedByDescending { it.score }, key = { it.id }) { player ->
+            items(items = players, key = { it.id }) { player ->
                 val isCorrect = player.currentGuessPlayerId == roundInfo.correctPlayerId
                 PlayerResultRow(
                     player = player,
+                    guessedPlayerName = players.find {
+                        it.id == player.currentGuessPlayerId
+                    }?.name,
                     isCorrect = isCorrect,
                 )
             }
@@ -155,6 +159,7 @@ fun RoundResultScreen(
 @Composable
 private fun PlayerResultRow(
     player: Player,
+    guessedPlayerName: String?,
     isCorrect: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -169,30 +174,24 @@ private fun PlayerResultRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = player.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    if (player.streak > 1) {
-                        Text(
-                            text = "  🔥 x${player.streak}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
                 Text(
-                    text = if (isCorrect) "✓ Helyes tipp (+100 pt)" else "✗ Helytelen tipp",
+                    text = player.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "Tipp: ${guessedPlayerName ?: "Nem tippelt"} ${if (isCorrect) "✓" else "✗"}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (isCorrect) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    color = if (isCorrect) {
+                        Color(0xFF2E7D32)
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
                 )
             }
-
             Text(
-                text = "${player.score} pt",
-                style = MaterialTheme.typography.titleLarge,
+                text = "${player.score} pont",
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
             )

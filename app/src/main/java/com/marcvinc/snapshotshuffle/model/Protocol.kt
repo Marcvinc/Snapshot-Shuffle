@@ -18,7 +18,8 @@ data class Player(
     val score: Int = 0,
     val streak: Int = 0,
     val hasSubmitted: Boolean = false,
-    val currentGuessPlayerId: String? = null
+    val currentGuessPlayerId: String? = null,
+    val currentGuessSubmittedAtEpochMillis: Long? = null,
 )
 @Serializable
 data class RoundInfo(
@@ -26,7 +27,8 @@ data class RoundInfo(
     val totalRounds: Int,
     val imageId: String,
     val correctPlayerId: String? = null, // Csak ROUND_RESULT fázisban töltjük ki!
-    val optionPlayerIds: List<String> = emptyList() // A 4 tippelehető játékos opció ID-ja
+    val optionPlayerIds: List<String> = emptyList(), // A 4 tippelehető játékos opció ID-ja
+    val votingDeadlineEpochMillis: Long = 0L,
 )
 
 // Ez az egyetlen állapot, amit a Host folyamatosan szinkronizál minden klienssel.

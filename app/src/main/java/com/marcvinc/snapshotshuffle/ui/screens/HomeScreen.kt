@@ -1,5 +1,8 @@
 package com.marcvinc.snapshotshuffle.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.tween
 import com.marcvinc.snapshotshuffle.ui.theme.SnapshotShuffleTheme
 
 @Composable
@@ -28,66 +32,83 @@ fun HomeScreen(
     onJoinClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+    val hasPlayerName = playerName.isNotBlank()
+
+    AnimatedVisibility(
+        visible = true,
+        enter = fadeIn(tween(350)) + slideInVertically(
+            animationSpec = tween(350),
+            initialOffsetY = { it / 14 },
+        ),
+        modifier = modifier.fillMaxSize(),
     ) {
-        Text(
-            text = "Snapshot Shuffle",
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = TextAlign.Center,
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = "Találd ki, kié a kép!",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-
-        Spacer(modifier = Modifier.height(40.dp))
-
-        OutlinedTextField(
-            value = playerName,
-            onValueChange = onPlayerNameChange,
-            label = { Text("Játékosnév") },
-            placeholder = { Text("Pl. Dani") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Button(
-            onClick = onHostClick,
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "Host",
-                style = MaterialTheme.typography.titleMedium,
+                text = "Snapshot Shuffle",
+                style = MaterialTheme.typography.headlineLarge,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center,
             )
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-        OutlinedButton(
-            onClick = onJoinClick,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp),
-        ) {
             Text(
-                text = "Join",
-                style = MaterialTheme.typography.titleMedium,
+                text = "Találd ki, kié a kép!",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
+
+            Spacer(modifier = Modifier.height(40.dp))
+
+            OutlinedTextField(
+                value = playerName,
+                onValueChange = onPlayerNameChange,
+                label = { Text("Játékosnév") },
+                supportingText = {
+                    if (!hasPlayerName) {
+                        Text("A folytatáshoz add meg a játékosneved.")
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Button(
+                onClick = onHostClick,
+                enabled = hasPlayerName,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+            ) {
+                Text(
+                    text = "Szoba létrehozása",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = onJoinClick,
+                enabled = hasPlayerName,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+            ) {
+                Text(
+                    text = "Csatlakozás szobához",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
         }
     }
 }

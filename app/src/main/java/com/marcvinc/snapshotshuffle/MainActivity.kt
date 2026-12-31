@@ -121,9 +121,11 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
     // Csatlakozás után Join üzenet küldése
     LaunchedEffect(isConnected) {
         if (isConnected && !isHost) {
-            val displayName = playerName.trim().ifEmpty { "Játékos" }
-            scope.launch {
-                gameClient.join(myPlayerId, displayName)
+            val displayName = playerName.trim()
+            if (displayName.isNotEmpty()) {
+                scope.launch {
+                    gameClient.join(myPlayerId, displayName)
+                }
             }
         }
     }
@@ -380,23 +382,27 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
                             playerName = playerName,
                             onPlayerNameChange = { playerName = it },
                             onHostClick = {
-                                val displayName = playerName.trim().ifEmpty { "Host" }
-                                val ip = HostServer.getLocalIpAddress() ?: "Nem található"
-                                currentScreen = Screen.Lobby(
-                                    isHost = true,
-                                    roomName = "$displayName szobája",
-                                    hostAddress = "$ip:5000",
-                                )
-                                scope.launch(Dispatchers.IO) {
-                                    hostServer.start(
-                                        hostPlayerId = "host",
-                                        hostName = displayName,
-                                        discoveryRoomName = "$displayName szobája",
+                                val displayName = playerName.trim()
+                                if (displayName.isNotEmpty()) {
+                                    val ip = HostServer.getLocalIpAddress() ?: "Nem található"
+                                    currentScreen = Screen.Lobby(
+                                        isHost = true,
+                                        roomName = "$displayName szobája",
+                                        hostAddress = "$ip:5000",
                                     )
+                                    scope.launch(Dispatchers.IO) {
+                                        hostServer.start(
+                                            hostPlayerId = "host",
+                                            hostName = displayName,
+                                            discoveryRoomName = "$displayName szobája",
+                                        )
+                                    }
                                 }
                             },
                             onJoinClick = {
-                                currentScreen = Screen.Join
+                                if (playerName.isNotBlank()) {
+                                    currentScreen = Screen.Join
+                                }
                             },
                             modifier = screenModifier,
                         )

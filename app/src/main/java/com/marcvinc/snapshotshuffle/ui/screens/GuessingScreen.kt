@@ -1,6 +1,8 @@
 package com.marcvinc.snapshotshuffle.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,8 +24,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.marcvinc.snapshotshuffle.model.Player
 import com.marcvinc.snapshotshuffle.model.RoundInfo
+import kotlinx.coroutines.delay
+import kotlin.math.ceil
 
 @Composable
 fun GuessingScreen(
@@ -53,6 +59,25 @@ fun GuessingScreen(
 
     val guessedCount = players.count { it.currentGuessPlayerId != null }
     val imageUrl = "http://$hostAddress/images/${roundInfo.imageId}"
+    val votingDeadline = roundInfo.votingDeadlineEpochMillis
+    var secondsLeft by remember(votingDeadline) {
+        mutableIntStateOf(
+            if (votingDeadline > 0L) {
+                ceil((votingDeadline - System.currentTimeMillis()).coerceAtLeast(0L) / 1000.0).toInt()
+            } else {
+                10
+            }
+        )
+    }
+
+    LaunchedEffect(votingDeadline) {
+        while (votingDeadline > 0L) {
+            val remainingMillis = votingDeadline - System.currentTimeMillis()
+            secondsLeft = ceil(remainingMillis.coerceAtLeast(0L) / 1000.0).toInt()
+            if (remainingMillis <= 0L) break
+            delay(minOf(250L, remainingMillis))
+        }
+    }
 
     // Az opciókhoz tartozó Player objektumok feloldása
     val optionPlayers = remember(roundInfo.optionPlayerIds, players) {
@@ -80,11 +105,23 @@ fun GuessingScreen(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
-            Text(
-                text = "Tippelt: $guessedCount / ${players.size}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "Idő: ${secondsLeft} mp",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (secondsLeft <= 3) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                )
+                Text(
+                    text = "Tippelt: $guessedCount / ${players.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(8.dp))
@@ -159,7 +196,11 @@ fun GuessingScreen(
 
         if (hasGuessed) {
             Text(
-                text = "Tipped elküldve! Várakozás a többi játékosra...",
+                text = if (secondsLeft > 0) {
+                    "Tipped elküldve! Várakozás az idő lejártáig..."
+                } else {
+                    "Lejárt a szavazási idő..."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -181,13 +222,28 @@ private fun OptionCard(
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val animatedBackgroundColor by animateColorAsState(
+        targetValue = backgroundColor,
+        animationSpec = tween(180),
+        label = "answerCardBackground",
+    )
+    val animatedBorderColor by animateColorAsState(
+        targetValue = borderColor,
+        animationSpec = tween(180),
+        label = "answerCardBorder",
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isSelected) 2.dp else 1.dp,
+        animationSpec = tween(180),
+        label = "answerCardBorderWidth",
+    )
 
     Card(
         modifier = modifier
             .clip(shape)
-            .border(width = if (isSelected) 2.dp else 1.dp, color = borderColor, shape = shape)
+            .border(width = borderWidth, color = animatedBorderColor, shape = shape)
             .clickable(enabled = isEnabled, onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = backgroundColor),
+        colors = CardDefaults.cardColors(containerColor = animatedBackgroundColor),
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),

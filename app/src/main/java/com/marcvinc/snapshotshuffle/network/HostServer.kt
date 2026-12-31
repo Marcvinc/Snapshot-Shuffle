@@ -2,6 +2,7 @@ package com.marcvinc.snapshotshuffle.network
 
 import com.marcvinc.snapshotshuffle.game.GameEngine
 import com.marcvinc.snapshotshuffle.model.ClientMessage
+import com.marcvinc.snapshotshuffle.model.GamePhase
 import com.marcvinc.snapshotshuffle.model.GameState
 import com.marcvinc.snapshotshuffle.model.ServerMessage
 import io.ktor.http.*
@@ -14,6 +15,12 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.websocket.*
 import io.ktor.websocket.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
@@ -23,6 +30,7 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.time.Duration
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -32,6 +40,10 @@ class HostServer(
 
     private var server: ApplicationEngine? = null
     private val sessions = CopyOnWriteArraySet<DefaultWebSocketServerSession>()
+    private val sessionPlayers = ConcurrentHashMap<DefaultWebSocketServerSession, String>()
+    private val timerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var roundTimerJob: Job? = null
+    private var scheduledRoundDeadlineEpochMillis = 0L
 
     private val gameEngine = GameEngine()
     val gameState = gameEngine.state
@@ -179,6 +191,10 @@ class HostServer(
                         }
                     } finally {
                         sessions.remove(this)
+                        val playerId = sessionPlayers.remove(this)
+                        if (playerId != null && !sessionPlayers.containsValue(playerId)) {
+                            broadcastState(gameEngine.leavePlayer(playerId))
+                        }
                     }
                 }
             }
@@ -232,7 +248,16 @@ class HostServer(
         try {
             val msg = json.decodeFromString<ClientMessage>(rawJson)
             val newState = when (msg) {
-                is ClientMessage.Join -> gameEngine.joinPlayer(msg.playerId, msg.name)
+                is ClientMessage.Join -> {
+                    val joinedState = gameEngine.joinPlayer(msg.playerId, msg.name)
+                    if (
+                        joinedState.phase == GamePhase.LOBBY &&
+                        joinedState.players.any { it.id == msg.playerId }
+                    ) {
+                        sessionPlayers[session] = msg.playerId
+                    }
+                    joinedState
+                }
                 is ClientMessage.StartGame -> gameEngine.startGame(msg.totalRounds)
                 is ClientMessage.SubmitGuess -> gameEngine.submitGuess(msg.playerId, msg.guessedPlayerId)
                 is ClientMessage.SubmitDraft -> gameEngine.submitDraft(msg.playerId)
@@ -252,8 +277,37 @@ class HostServer(
     }
 
     private suspend fun broadcastState(state: GameState) {
+        updateVotingTimer(state)
         val payload = json.encodeToString<ServerMessage>(ServerMessage.StateUpdate(state))
         broadcast(payload)
+    }
+
+    @Synchronized
+    private fun updateVotingTimer(state: GameState) {
+        val deadline = state.currentRound?.votingDeadlineEpochMillis ?: 0L
+        if (state.phase != GamePhase.GUESSING || deadline <= 0L) {
+            roundTimerJob?.cancel()
+            roundTimerJob = null
+            scheduledRoundDeadlineEpochMillis = 0L
+            return
+        }
+        if (deadline == scheduledRoundDeadlineEpochMillis) return
+
+        roundTimerJob?.cancel()
+        scheduledRoundDeadlineEpochMillis = deadline
+        roundTimerJob = timerScope.launch {
+            delay((deadline - System.currentTimeMillis()).coerceAtLeast(0L))
+            val finishedState = gameEngine.finishGuessingRound()
+            synchronized(this@HostServer) {
+                if (scheduledRoundDeadlineEpochMillis == deadline) {
+                    roundTimerJob = null
+                    scheduledRoundDeadlineEpochMillis = 0L
+                }
+            }
+            if (finishedState.phase == GamePhase.ROUND_RESULT) {
+                broadcastState(finishedState)
+            }
+        }
     }
 
 
@@ -270,6 +324,9 @@ class HostServer(
 
     fun stop() {
         synchronized(lifecycleLock) {
+            roundTimerJob?.cancel()
+            roundTimerJob = null
+            scheduledRoundDeadlineEpochMillis = 0L
             try {
                 udpSocket?.close()
             } catch (_: Exception) {}
@@ -277,6 +334,7 @@ class HostServer(
             server?.stop(gracePeriodMillis = 500, timeoutMillis = 1000)
             server = null
             sessions.clear()
+            sessionPlayers.clear()
             gameEngine.clear()
             _isRunning.value = false
             _serverError.value = null
