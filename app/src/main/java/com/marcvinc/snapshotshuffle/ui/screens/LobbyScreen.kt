@@ -13,10 +13,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
@@ -32,11 +37,17 @@ fun LobbyScreen(
     hostAddress: String,
     isServerRunning: Boolean,
     players: List<Player>,
-    onStartGameClick: () -> Unit,
+    myPlayerHasSubmitted: Boolean,
+    onSelectPhotosClick: () -> Unit,
+    onStartGameClick: (totalRounds: Int) -> Unit,
     onLeaveClick: () -> Unit,
     modifier: Modifier = Modifier,
     serverError: String? = null,
+    isGameFinished: Boolean = false,
 ) {
+    var selectedRounds by remember { mutableIntStateOf(10) }
+    val allReady = players.isNotEmpty() && players.all { it.hasSubmitted }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -124,23 +135,71 @@ fun LobbyScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        if (isHost) {
+        if (isGameFinished) {
+            Text(
+                text = "A játék véget ért. Várakozás a hostra, hogy új játékot indítson.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        } else {
             Button(
-                onClick = onStartGameClick,
-                // TODO: visszaállítani players.size >= 2-re, ha már több telefonnal tesztelitek
-                enabled = players.isNotEmpty(),
+                onClick = onSelectPhotosClick,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
             ) {
                 Text(
-                    text = "Játék indítása",
+                    text = if (myPlayerHasSubmitted) "Képek elküldve ✓ (Módosítás)" else "Képek kiválasztása (9 db)",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
-        } else {
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        if (isHost && !isGameFinished) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "Játék hossza:",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    listOf(5, 10, 15, 20).forEach { rounds ->
+                        FilterChip(
+                            selected = selectedRounds == rounds,
+                            onClick = { selectedRounds = rounds },
+                            label = { Text("$rounds kör") },
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Button(
+                onClick = { onStartGameClick(selectedRounds) },
+                enabled = isServerRunning && serverError == null && allReady,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+            ) {
+                Text(
+                    text = if (allReady) "Játék indítása ($selectedRounds kör)" else "Várakozás a játékosokra...",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        } else if (!isGameFinished) {
             Text(
-                text = "Várakozás a hostra, hogy elindítsa a játékot...",
+                text = if (allReady) "Mindenki kész! Várakozás a hostra..." else "Válaszd ki a képeidet a folytatáshoz...",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -200,6 +259,8 @@ private fun LobbyHostPreview() {
             hostAddress = "192.168.1.42:5000",
             isServerRunning = true,
             players = MockData.players,
+            myPlayerHasSubmitted = false,
+            onSelectPhotosClick = {},
             onStartGameClick = {},
             onLeaveClick = {},
         )
@@ -216,6 +277,8 @@ private fun LobbyGuestPreview() {
             hostAddress = "192.168.1.42:5000",
             isServerRunning = true,
             players = MockData.players,
+            myPlayerHasSubmitted = true,
+            onSelectPhotosClick = {},
             onStartGameClick = {},
             onLeaveClick = {},
         )

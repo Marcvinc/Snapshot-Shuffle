@@ -25,7 +25,8 @@ data class RoundInfo(
     val roundNumber: Int,
     val totalRounds: Int,
     val imageId: String,
-    val correctPlayerId: String? = null // Csak ROUND_RESULT fázisban töltjük ki!
+    val correctPlayerId: String? = null, // Csak ROUND_RESULT fázisban töltjük ki!
+    val optionPlayerIds: List<String> = emptyList() // A 4 tippelehető játékos opció ID-ja
 )
 
 // Ez az egyetlen állapot, amit a Host folyamatosan szinkronizál minden klienssel.
@@ -43,10 +44,13 @@ sealed class ClientMessage{
     data class Join(val playerId: String, val name: String) : ClientMessage()
 
     @Serializable
-    data object StartGame : ClientMessage()
+    data class StartGame(val totalRounds: Int = 10) : ClientMessage()
 
     @Serializable
     data class SubmitGuess(val playerId: String, val guessedPlayerId: String) : ClientMessage()
+
+    @Serializable
+    data class SubmitDraft(val playerId: String) : ClientMessage()
 
     @Serializable
     data object NextRound : ClientMessage()

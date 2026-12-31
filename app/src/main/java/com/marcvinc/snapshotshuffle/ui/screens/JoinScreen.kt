@@ -12,20 +12,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.marcvinc.snapshotshuffle.ui.DiscoveredHost
-import com.marcvinc.snapshotshuffle.ui.MockData
 import com.marcvinc.snapshotshuffle.ui.theme.SnapshotShuffleTheme
 
 @Composable
@@ -35,8 +41,11 @@ fun JoinScreen(
     onHostSelected: (DiscoveredHost) -> Unit,
     onRefreshClick: () -> Unit,
     onBackClick: () -> Unit,
+    clientError: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    var manualIp by remember { mutableStateOf("") }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -48,7 +57,7 @@ fun JoinScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "Elérhető hostok",
+                text = "Csatlakozás szobához",
                 style = MaterialTheme.typography.headlineMedium,
             )
             TextButton(onClick = onBackClick) {
@@ -56,15 +65,92 @@ fun JoinScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        if (clientError != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                ),
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "Csatlakozási hiba",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = clientError,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        }
 
-        Text(
-            text = "Válassz egy szobát a helyi hálózaton:",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Vész opció: Kézi IP csatlakozás
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            ),
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    text = "Kézi IP csatlakozás (Vészopció)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = manualIp,
+                        onValueChange = { manualIp = it },
+                        placeholder = { Text("Pl. 192.168.1.50") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = {
+                            val trimmed = manualIp.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val parts = trimmed.split(":")
+                                val ip = parts[0]
+                                val port = parts.getOrNull(1)?.toIntOrNull() ?: 5000
+                                onHostSelected(
+                                    DiscoveredHost(
+                                        id = ip,
+                                        name = "Kézi szoba ($ip)",
+                                        ipAddress = ip,
+                                        port = port,
+                                    ),
+                                )
+                            }
+                        },
+                        enabled = manualIp.isNotBlank(),
+                        modifier = Modifier.height(56.dp),
+                    ) {
+                        Text("Csatlakozás")
+                    }
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(20.dp))
+
+        Text(
+            text = "Elérhető hostok a hálózaton:",
+            style = MaterialTheme.typography.titleMedium,
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         Box(
             modifier = Modifier
@@ -92,14 +178,15 @@ fun JoinScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
-                            text = "Nem található elérhető host.",
+                            text = "Nem található automatikus host.",
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Győződj meg róla, hogy ugyanazon a Wi-Fi-n vagytok.",
+                            text = "Használd a fenti kézi IP csatlakozást!",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
@@ -128,7 +215,7 @@ fun JoinScreen(
                 .fillMaxWidth()
                 .height(48.dp),
         ) {
-            Text(text = if (isScanning) "Keresés..." else "Frissítés")
+            Text(text = if (isScanning) "Keresés..." else "Hálózat frissítése")
         }
     }
 }
@@ -177,39 +264,11 @@ private fun HostCard(
 
 @Preview(showBackground = true)
 @Composable
-private fun JoinScreenPopulatedPreview() {
-    SnapshotShuffleTheme {
-        JoinScreen(
-            hosts = MockData.hosts,
-            isScanning = false,
-            onHostSelected = {},
-            onRefreshClick = {},
-            onBackClick = {},
-        )
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
 private fun JoinScreenEmptyPreview() {
     SnapshotShuffleTheme {
         JoinScreen(
             hosts = emptyList(),
             isScanning = false,
-            onHostSelected = {},
-            onRefreshClick = {},
-            onBackClick = {},
-        )
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun JoinScreenScanningPreview() {
-    SnapshotShuffleTheme {
-        JoinScreen(
-            hosts = emptyList(),
-            isScanning = true,
             onHostSelected = {},
             onRefreshClick = {},
             onBackClick = {},

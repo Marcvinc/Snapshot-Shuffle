@@ -17,6 +17,8 @@ import io.ktor.websocket.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.time.Duration
@@ -47,7 +49,53 @@ class HostServer(
     private val _serverError = MutableStateFlow<String?>(null)
     val serverError = _serverError.asStateFlow()
 
-    fun start(hostPlayerId: String? = null, hostName: String? = null) {
+    private var udpSocket: DatagramSocket? = null
+    private var roomNameForDiscovery: String = "Snapshot Shuffle szoba"
+
+    private fun startUdpDiscoveryListener(roomName: String) {
+        roomNameForDiscovery = roomName
+        try {
+            val discoverySocket = DatagramSocket(LanDiscovery.DISCOVERY_PORT).apply {
+                broadcast = true
+            }
+            udpSocket = discoverySocket
+            Thread({
+                val buffer = ByteArray(1024)
+                val packet = DatagramPacket(buffer, buffer.size)
+                while (!discoverySocket.isClosed) {
+                    try {
+                        discoverySocket.receive(packet)
+                        val msg = String(packet.data, 0, packet.length).trim()
+                        if (msg == "SNAPSHOT_SHUFFLE_DISCOVER") {
+                            val playerCount = gameState.value.players.size.coerceAtLeast(1)
+                            val responseMsg = "SNAPSHOT_SHUFFLE_HOST|$roomNameForDiscovery|$port|$playerCount"
+                            val responseData = responseMsg.toByteArray()
+                            val replyPacket = DatagramPacket(
+                                responseData,
+                                responseData.size,
+                                packet.address,
+                                packet.port,
+                            )
+                            discoverySocket.send(replyPacket)
+                        }
+                    } catch (_: Exception) {
+                        break
+                    }
+                }
+            }, "SnapshotShuffleDiscovery").apply {
+                isDaemon = true
+                start()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    fun start(
+        hostPlayerId: String? = null,
+        hostName: String? = null,
+        discoveryRoomName: String? = null,
+    ) {
         synchronized(lifecycleLock) {
             if (server != null) return
             _serverError.value = null
@@ -55,7 +103,6 @@ class HostServer(
                 gameEngine.clear()
                 gameEngine.joinPlayer(hostPlayerId, hostName)
             }
-
             try {
                 server = embeddedServer(CIO, port = port, host = "0.0.0.0") {
             install(WebSockets) {
@@ -127,7 +174,7 @@ class HostServer(
                         for (frame in incoming) {
                             if (frame is Frame.Text) {
                                 val text = frame.readText()
-                                handleClientMessage(this, frame.readText())
+                                handleClientMessage(this, text)
                             }
                         }
                     } finally {
@@ -137,6 +184,7 @@ class HostServer(
             }
                 }.start(wait = false)
 
+            startUdpDiscoveryListener(discoveryRoomName ?: hostName ?: "Host szobája")
                 _isRunning.value = true
             } catch (e: Exception) {
                 server = null
@@ -146,8 +194,37 @@ class HostServer(
         }
     }
 
-    suspend fun startGame() {
-        val newState = gameEngine.startUploading()
+    suspend fun startGame(totalRounds: Int = 10) {
+        val newState = gameEngine.startGame(totalRounds)
+        broadcastState(newState)
+    }
+
+    suspend fun registerUpload(playerId: String, imageBytes: ByteArray): String {
+        val imageId = UUID.randomUUID().toString()
+        val file = File(imagesDir, "$imageId.jpg")
+        file.writeBytes(imageBytes)
+        val newState = gameEngine.registerUpload(playerId, imageId)
+        broadcastState(newState)
+        return imageId
+    }
+
+    suspend fun submitDraft(playerId: String) {
+        val newState = gameEngine.submitDraft(playerId)
+        broadcastState(newState)
+    }
+
+    suspend fun submitGuess(playerId: String, guessedPlayerId: String) {
+        val newState = gameEngine.submitGuess(playerId, guessedPlayerId)
+        broadcastState(newState)
+    }
+
+    suspend fun nextRound() {
+        val newState = gameEngine.nextRound()
+        broadcastState(newState)
+    }
+
+    suspend fun restartGame() {
+        val newState = gameEngine.restartGame()
         broadcastState(newState)
     }
 
@@ -156,8 +233,9 @@ class HostServer(
             val msg = json.decodeFromString<ClientMessage>(rawJson)
             val newState = when (msg) {
                 is ClientMessage.Join -> gameEngine.joinPlayer(msg.playerId, msg.name)
-                is ClientMessage.StartGame -> gameEngine.startUploading()
+                is ClientMessage.StartGame -> gameEngine.startGame(msg.totalRounds)
                 is ClientMessage.SubmitGuess -> gameEngine.submitGuess(msg.playerId, msg.guessedPlayerId)
+                is ClientMessage.SubmitDraft -> gameEngine.submitDraft(msg.playerId)
                 is ClientMessage.NextRound -> gameEngine.nextRound()
                 is ClientMessage.RestartGame -> gameEngine.restartGame()
             }
@@ -192,6 +270,10 @@ class HostServer(
 
     fun stop() {
         synchronized(lifecycleLock) {
+            try {
+                udpSocket?.close()
+            } catch (_: Exception) {}
+            udpSocket = null
             server?.stop(gracePeriodMillis = 500, timeoutMillis = 1000)
             server = null
             sessions.clear()

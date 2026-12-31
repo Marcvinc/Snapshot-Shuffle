@@ -1,5 +1,10 @@
 package com.marcvinc.snapshotshuffle.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,12 +24,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,15 +43,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
 import com.marcvinc.snapshotshuffle.ui.DraftPhoto
 import com.marcvinc.snapshotshuffle.ui.MockData
 import com.marcvinc.snapshotshuffle.ui.theme.SnapshotShuffleTheme
+
+import com.marcvinc.snapshotshuffle.model.Player
 
 private val placeholderPalettes = listOf(
     Color(0xFF4F46E5) to Color(0xFF818CF8),
@@ -61,14 +75,48 @@ private val placeholderPalettes = listOf(
 fun DraftScreen(
     photos: List<DraftPhoto>,
     selectedSlotIds: Set<Int>,
+    players: List<Player> = emptyList(),
+    hasSubmitted: Boolean = false,
+    submissionError: String? = null,
     onPhotoToggleSelect: (Int) -> Unit,
     onRegenerateAllClick: () -> Unit,
     onRegenerateSelectedClick: () -> Unit,
     onAcceptClick: () -> Unit,
     onBackClick: () -> Unit,
+    onRequestPermission: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var previewPhoto by remember { mutableStateOf<DraftPhoto?>(null) }
+
+    val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_IMAGES
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+
+    var hasPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        hasPermission = isGranted
+        if (isGranted) {
+            onRequestPermission()
+        }
+    }
+
+    val allReady = players.isNotEmpty() && players.all { it.hasSubmitted }
+
+    LaunchedEffect(hasPermission) {
+        if (hasPermission) {
+            onRequestPermission()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -85,7 +133,7 @@ fun DraftScreen(
                 style = MaterialTheme.typography.headlineMedium,
             )
             TextButton(onClick = onBackClick) {
-                Text("Vissza")
+                Text("Vissza a lobbyba")
             }
         }
 
@@ -105,7 +153,38 @@ fun DraftScreen(
             color = MaterialTheme.colorScheme.primary,
         )
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (!hasPermission) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                ),
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "Galéria engedély szükséges",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "A saját fotóid betöltéséhez engedélyezned kell a galéria hozzáférést.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = { permissionLauncher.launch(permission) },
+                        modifier = Modifier.align(Alignment.End),
+                    ) {
+                        Text("Engedély megadása")
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
 
         // 3x3 rács
         Column(
@@ -169,15 +248,55 @@ fun DraftScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        if (allReady) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                ),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "Mindenki felkészült! 🎉",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "A host most már elindíthatja a játékot.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
         Button(
             onClick = onAcceptClick,
+            enabled = !hasSubmitted && !allReady,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp),
         ) {
             Text(
-                text = "Elfogadás",
+                text = if (hasSubmitted) "Kész / Elfogadva ✓" else "Elfogadás",
                 style = MaterialTheme.typography.titleMedium,
+            )
+        }
+        submissionError?.let { error ->
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
             )
         }
     }
@@ -226,32 +345,39 @@ private fun DraftPhotoTile(
                 },
             ),
     ) {
+        if (photo.uri != null) {
+            AsyncImage(
+                model = photo.uri,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "KÉP",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.85f),
+                )
+                Text(
+                    text = "#${photo.imageNumber}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+            }
+        }
+
         if (isSelected) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.25f)),
+                    .background(Color.Black.copy(alpha = 0.35f)),
             )
-        }
 
-        Column(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = "KÉP",
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.White.copy(alpha = 0.85f),
-            )
-            Text(
-                text = "#${photo.imageNumber}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-            )
-        }
-
-        if (isSelected) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -286,7 +412,7 @@ private fun PhotoPreviewDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.8f))
+                .background(Color.Black.copy(alpha = 0.85f))
                 .clickable(onClick = onDismiss)
                 .padding(24.dp),
             contentAlignment = Alignment.Center,
@@ -298,25 +424,36 @@ private fun PhotoPreviewDialog(
                     .fillMaxWidth()
                     .aspectRatio(1f),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Brush.linearGradient(listOf(startColor, endColor))),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "PLACEHOLDER KÉP",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color.White.copy(alpha = 0.85f),
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "#${photo.imageNumber}",
-                            style = MaterialTheme.typography.displayMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                        )
+                if (photo.uri != null) {
+                    AsyncImage(
+                        model = photo.uri,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(24.dp)),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Brush.linearGradient(listOf(startColor, endColor))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "PLACEHOLDER KÉP",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White.copy(alpha = 0.85f),
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "#${photo.imageNumber}",
+                                style = MaterialTheme.typography.displayMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
                     }
                 }
             }

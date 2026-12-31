@@ -1,5 +1,6 @@
 package com.marcvinc.snapshotshuffle.ui
 
+import android.net.Uri
 import com.marcvinc.snapshotshuffle.model.Player
 import kotlin.random.Random
 
@@ -27,8 +28,9 @@ data class DiscoveredHost(
 
 data class DraftPhoto(
     val slotId: Int,
-    val imageNumber: Int,
-    val colorIndex: Int,
+    val uri: Uri? = null,
+    val imageNumber: Int = 0,
+    val colorIndex: Int = 0,
 )
 
 // Átmeneti mock adatok, amíg a backend host-keresés, WebSocket kliens és MediaStore elkészül
@@ -51,7 +53,7 @@ object MockData {
     )
 
     val players = listOf(
-        Player(id = "1", name = "Marci (Host)"),
+        Player(id = "1", name = "Marci"),
         Player(id = "2", name = "Anna"),
         Player(id = "3", name = "Bence"),
     )

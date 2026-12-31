@@ -21,6 +21,7 @@ class GameEngine {
     private val uploadedPhotos = mutableListOf<UploadedPhoto>()
     private var shuffledDeck: List<UploadedPhoto> = emptyList()
     private var currentDeckIndex = -1
+    private var targetTotalRounds = 10
 
     @Synchronized
     fun joinPlayer(playerId: String, name: String): GameState {
@@ -30,33 +31,46 @@ class GameEngine {
     }
 
     @Synchronized
-    fun startUploading(): GameState {
-        if (playersMap.size < 2) return _state.value // Teszteléshez átírhatod 1-re!
-        uploadedPhotos.clear()
-        playersMap.replaceAll { _, player ->
-            player.copy(hasSubmitted = false, currentGuessPlayerId = null)
+    fun startGame(totalRounds: Int = 10): GameState {
+        if (_state.value.phase != GamePhase.LOBBY) return _state.value
+        if (playersMap.isEmpty() || playersMap.values.any { !it.hasSubmitted }) {
+            return _state.value
         }
-        return emitState(phase = GamePhase.DRAFT, round = null)
+        if (uploadedPhotos.isEmpty()) {
+            return emitState(errorMessage = "Nem érkezett egyetlen feltöltött kép sem!")
+        }
+
+        targetTotalRounds = totalRounds
+        val pool = uploadedPhotos.shuffled()
+        val deckSize = minOf(targetTotalRounds, pool.size)
+        shuffledDeck = pool.take(deckSize)
+        currentDeckIndex = 0
+        return startCurrentRound()
     }
 
     @Synchronized
     fun registerUpload(playerId: String, imageId: String): GameState {
         val player = playersMap[playerId] ?: return _state.value
-        if (_state.value.phase != GamePhase.DRAFT) return _state.value
+        if (_state.value.phase != GamePhase.LOBBY) return _state.value
 
-        // Frissítjük vagy hozzáadjuk a játékos képét
-        uploadedPhotos.removeAll { it.ownerPlayerId == playerId }
-        uploadedPhotos.add(UploadedPhoto(imageId = imageId, ownerPlayerId = playerId))
-        playersMap[playerId] = player.copy(hasSubmitted = true)
-
-        // Ha mindenki feltöltötte a képét, automatikusan indul az 1. kör!
-        return if (playersMap.values.all { it.hasSubmitted }) {
-            shuffledDeck = uploadedPhotos.shuffled()
-            currentDeckIndex = 0
-            startCurrentRound()
-        } else {
-            emitState()
+        if (player.hasSubmitted) {
+            uploadedPhotos.removeAll { it.ownerPlayerId == playerId }
         }
+        playersMap[playerId] = player.copy(hasSubmitted = false)
+        uploadedPhotos.add(UploadedPhoto(imageId = imageId, ownerPlayerId = playerId))
+        return emitState()
+    }
+
+    @Synchronized
+    fun submitDraft(playerId: String): GameState {
+        val player = playersMap[playerId] ?: return _state.value
+        if (_state.value.phase != GamePhase.LOBBY) return _state.value
+        if (uploadedPhotos.none { it.ownerPlayerId == playerId }) {
+            return emitState(errorMessage = "Előbb tölts fel legalább egy képet!")
+        }
+
+        playersMap[playerId] = player.copy(hasSubmitted = true)
+        return emitState()
     }
 
     @Synchronized
@@ -92,7 +106,7 @@ class GameEngine {
         shuffledDeck = emptyList()
         currentDeckIndex = -1
         playersMap.replaceAll { _, player ->
-            player.copy(score = 0, streak =0, hasSubmitted = false, currentGuessPlayerId = null)
+            player.copy(score = 0, streak = 0, hasSubmitted = false, currentGuessPlayerId = null)
         }
         return emitState(phase = GamePhase.LOBBY, round = null)
     }
@@ -108,6 +122,16 @@ class GameEngine {
 
     private fun startCurrentRound(): GameState {
         val photo = shuffledDeck[currentDeckIndex]
+        val ownerId = photo.ownerPlayerId
+
+        // Ha legfeljebb 4 játékos van, mindenki opció. Ha több, kisorsolunk 3 másikat + a tulajdonost.
+        val options = if (playersMap.size <= 4) {
+            playersMap.keys.toList().shuffled()
+        } else {
+            val otherPlayerIds = (playersMap.keys - ownerId).shuffled().take(3)
+            (otherPlayerIds + ownerId).shuffled()
+        }
+
         playersMap.replaceAll { _, player ->
             player.copy(currentGuessPlayerId = null)
         }
@@ -115,7 +139,8 @@ class GameEngine {
             roundNumber = currentDeckIndex + 1,
             totalRounds = shuffledDeck.size,
             imageId = photo.imageId,
-            correctPlayerId = null // Még titkos!
+            correctPlayerId = null, // Még titkos!
+            optionPlayerIds = options,
         )
         return emitState(phase = GamePhase.GUESSING, round = roundInfo)
     }
@@ -125,32 +150,36 @@ class GameEngine {
         playersMap.replaceAll { _, player ->
             val isCorrect = player.currentGuessPlayerId == currentPhoto.ownerPlayerId
             if (isCorrect) {
-                val newStreak = player.streak +1
+                val newStreak = player.streak + 1
                 player.copy(
-                    score = player.score + 100 + (newStreak-1) *20,
-                    streak = newStreak
+                    score = player.score + 100 + (newStreak - 1) * 20,
+                    streak = newStreak,
                 )
             } else {
                 player.copy(streak = 0)
             }
         }
+        val previousOptions = _state.value.currentRound?.optionPlayerIds ?: emptyList()
         val resultRound = RoundInfo(
             roundNumber = currentDeckIndex + 1,
             totalRounds = shuffledDeck.size,
             imageId = currentPhoto.imageId,
-            correctPlayerId = currentPhoto.ownerPlayerId // Most már felfedhetjük!
+            correctPlayerId = currentPhoto.ownerPlayerId, // Most már felfedhetjük!
+            optionPlayerIds = previousOptions,
         )
         return emitState(phase = GamePhase.ROUND_RESULT, round = resultRound)
     }
 
     private fun emitState(
         phase: GamePhase = _state.value.phase,
-        round: RoundInfo? = _state.value.currentRound
+        round: RoundInfo? = _state.value.currentRound,
+        errorMessage: String? = null
     ): GameState {
         val newState = GameState(
             phase = phase,
             players = playersMap.values.toList(),
-            currentRound = round
+            currentRound = round,
+            errorMessage = errorMessage
         )
         _state.value = newState
         return newState
