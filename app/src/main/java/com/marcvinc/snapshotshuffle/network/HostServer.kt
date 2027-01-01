@@ -268,19 +268,33 @@ class HostServer(
         try {
             val msg = json.decodeFromString<ClientMessage>(rawJson)
             val newState = when (msg) {
-                is ClientMessage.Join -> {
-                    val joinedState = gameEngine.joinPlayer(msg.playerId, msg.name)
+                is ClientMessage.CreateRoom -> {
+                    val createMsg = msg as ClientMessage.CreateRoom
+                    gameEngine.joinPlayer("host", createMsg.playerName)
+                }
+                is ClientMessage.JoinRoom -> {
+                    val joinMsg = msg as ClientMessage.JoinRoom
+                    val joinedState = gameEngine.joinPlayer(joinMsg.playerName, joinMsg.playerName)
                     if (
                         joinedState.phase == GamePhase.LOBBY &&
-                        joinedState.players.any { it.id == msg.playerId }
+                        joinedState.players.any { it.name == joinMsg.playerName }
                     ) {
-                        sessionPlayers[session] = msg.playerId
+                        sessionPlayers[session] = joinMsg.playerName
                     }
                     joinedState
                 }
-                is ClientMessage.StartGame -> gameEngine.startGame(msg.totalRounds)
-                is ClientMessage.SubmitGuess -> gameEngine.submitGuess(msg.playerId, msg.guessedPlayerId)
-                is ClientMessage.SubmitDraft -> gameEngine.submitDraft(msg.playerId)
+                is ClientMessage.StartGame -> {
+                    val startMsg = msg as ClientMessage.StartGame
+                    gameEngine.startGame(startMsg.totalRounds)
+                }
+                is ClientMessage.SubmitGuess -> {
+                    val guessMsg = msg as ClientMessage.SubmitGuess
+                    gameEngine.submitGuess(guessMsg.playerId, guessMsg.guessedPlayerId)
+                }
+                is ClientMessage.SubmitDraft -> {
+                    val draftMsg = msg as ClientMessage.SubmitDraft
+                    gameEngine.submitDraft(draftMsg.playerId)
+                }
                 is ClientMessage.NextRound -> gameEngine.nextRound()
                 is ClientMessage.RestartGame -> gameEngine.restartGame()
             }

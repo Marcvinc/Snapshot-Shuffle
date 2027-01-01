@@ -13,8 +13,8 @@ data class UploadedPhoto(
     val ownerPlayerId: String
 )
 
-class GameEngine {
-    private val _state = MutableStateFlow(GameState())
+class GameEngine(val roomCode: String? = null) {
+    private val _state = MutableStateFlow(GameState(roomCode = roomCode))
     val state: StateFlow<GameState> = _state.asStateFlow()
 
     private val playersMap = linkedMapOf<String, Player>()
@@ -152,7 +152,6 @@ class GameEngine {
         val photo = shuffledDeck[currentDeckIndex]
         val ownerId = photo.ownerPlayerId
 
-        // Ha legfeljebb 4 játékos van, mindenki opció. Ha több, kisorsolunk 3 másikat + a tulajdonost.
         val options = if (playersMap.size <= 4) {
             playersMap.keys.toList().shuffled()
         } else {
@@ -170,7 +169,7 @@ class GameEngine {
             roundNumber = currentDeckIndex + 1,
             totalRounds = shuffledDeck.size,
             imageId = photo.imageId,
-            correctPlayerId = null, // Még titkos!
+            correctPlayerId = null,
             optionPlayerIds = options,
             votingDeadlineEpochMillis = System.currentTimeMillis() + VOTING_DURATION_MILLIS,
         )
@@ -204,7 +203,7 @@ class GameEngine {
             roundNumber = currentDeckIndex + 1,
             totalRounds = shuffledDeck.size,
             imageId = currentPhoto.imageId,
-            correctPlayerId = currentPhoto.ownerPlayerId, // Most már felfedhetjük!
+            correctPlayerId = currentPhoto.ownerPlayerId,
             optionPlayerIds = previousOptions,
         )
         return emitState(phase = GamePhase.ROUND_RESULT, round = resultRound)
@@ -216,6 +215,7 @@ class GameEngine {
         errorMessage: String? = null
     ): GameState {
         val newState = GameState(
+            roomCode = roomCode,
             phase = phase,
             players = playersMap.values.toList(),
             currentRound = round,

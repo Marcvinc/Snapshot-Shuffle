@@ -23,5 +23,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Snapshot Shuffle"
-include(":app")
- 
+include(":app", ":common", ":server")

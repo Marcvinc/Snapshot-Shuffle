@@ -20,12 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.marcvinc.snapshotshuffle.data.MediaStoreHelper
 import com.marcvinc.snapshotshuffle.model.GamePhase
-import com.marcvinc.snapshotshuffle.model.GameState
-import com.marcvinc.snapshotshuffle.model.Player
 import com.marcvinc.snapshotshuffle.network.GameClient
-import com.marcvinc.snapshotshuffle.network.HostServer
-import com.marcvinc.snapshotshuffle.network.LanDiscovery
-import com.marcvinc.snapshotshuffle.ui.DiscoveredHost
 import com.marcvinc.snapshotshuffle.ui.DraftPhoto
 import com.marcvinc.snapshotshuffle.ui.MockData
 import com.marcvinc.snapshotshuffle.ui.Screen
@@ -39,47 +34,39 @@ import com.marcvinc.snapshotshuffle.ui.screens.RoundResultScreen
 import com.marcvinc.snapshotshuffle.ui.theme.SnapshotShuffleTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
-    private lateinit var hostServer: HostServer
     private val gameClient = GameClient()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        hostServer = HostServer(cacheDir = cacheDir, port = 5000)
         enableEdgeToEdge()
         setContent {
             SnapshotShuffleTheme {
-                SnapshotShuffleApp(hostServer = hostServer, gameClient = gameClient)
+                SnapshotShuffleApp(gameClient = gameClient)
             }
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        if (::hostServer.isInitialized) {
-            hostServer.stop()
-        }
         gameClient.close()
     }
 }
 
 @Composable
-private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
+private fun SnapshotShuffleApp(gameClient: GameClient) {
     val scope = rememberCoroutineScope()
-    val isServerRunning by hostServer.isRunning.collectAsState()
-    val serverError by hostServer.serverError.collectAsState()
-
-    val hostGameState by hostServer.gameState.collectAsState()
-    val clientGameState by gameClient.gameState.collectAsState()
+    val gameState by gameClient.gameState.collectAsState()
     val isConnected by gameClient.isConnected.collectAsState()
     val clientError by gameClient.clientError.collectAsState()
+    val currentRoomCode by gameClient.roomCode.collectAsState()
+    val myPlayerId by gameClient.myPlayerId.collectAsState()
 
     var currentScreen by remember { mutableStateOf<Screen>(Screen.Home) }
     var playerName by remember { mutableStateOf("") }
-    var discoveredHosts by remember { mutableStateOf(emptyList<DiscoveredHost>()) }
-    var isScanning by remember { mutableStateOf(false) }
     var isViewingLobbyAfterGame by remember { mutableStateOf(false) }
 
     var draftPhotos by remember { mutableStateOf(MockData.randomDraftPhotos()) }
@@ -92,42 +79,12 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
         is Screen.Draft -> screen.lobby
         else -> null
     }
-    val isHost = activeLobby?.isHost == true
 
-    val gameState = when {
-        activeLobby == null -> GameState()
-        isHost -> hostGameState
-        else -> clientGameState
-    }
+    val isHost = myPlayerId?.startsWith("host_") == true
+
     LaunchedEffect(gameState.phase) {
         if (gameState.phase == GamePhase.LOBBY) {
             isViewingLobbyAfterGame = false
-        }
-    }
-    val guestPlayerId = remember { "guest_${java.util.UUID.randomUUID().toString().takeLast(6)}" }
-    val myPlayerId = if (isHost) "host" else guestPlayerId
-
-    // Keep the connection key stable while navigating between the lobby and draft screens.
-    LaunchedEffect(activeLobby?.hostAddress) {
-        if (activeLobby != null && !isHost) {
-            val parts = activeLobby.hostAddress.split(":")
-            val ip = parts[0]
-            val port = parts.getOrNull(1)?.toIntOrNull() ?: 5000
-            scope.launch(Dispatchers.IO) {
-                gameClient.connect(ip, port)
-            }
-        }
-    }
-
-    // Csatlakozás után Join üzenet küldése
-    LaunchedEffect(isConnected) {
-        if (isConnected && !isHost) {
-            val displayName = playerName.trim()
-            if (displayName.isNotEmpty()) {
-                scope.launch {
-                    gameClient.join(myPlayerId, displayName)
-                }
-            }
         }
     }
 
@@ -165,17 +122,9 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
     }
 
     val leaveToHome: () -> Unit = {
-        val leavingHostLobby = activeLobby?.isHost == true
-        val leavingGuestLobby = activeLobby?.isHost == false
         currentScreen = Screen.Home
-        if (leavingHostLobby) {
-            scope.launch(Dispatchers.IO) {
-                hostServer.stop()
-            }
-        } else if (leavingGuestLobby) {
-            scope.launch(Dispatchers.IO) {
-                gameClient.disconnect()
-            }
+        scope.launch(Dispatchers.IO) {
+            gameClient.disconnect()
         }
     }
 
@@ -194,12 +143,12 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
         handleBack()
     }
 
-    val hostAddress = when (val s = currentScreen) {
-        is Screen.Lobby -> s.hostAddress
-        is Screen.Draft -> s.lobby.hostAddress
-        else -> HostServer.getLocalIpAddress()?.let { "$it:5000" } ?: "127.0.0.1:5000"
-    }
-    val myPlayer = gameState.players.find { it.id == myPlayerId }
+    val serverHost = GameClient.DEFAULT_SERVER_HOST
+    val serverPort = GameClient.DEFAULT_SERVER_PORT
+    val hostAddress = "$serverHost:$serverPort"
+
+    val activePlayerId = myPlayerId ?: ""
+    val myPlayer = gameState.players.find { it.id == activePlayerId }
     val hasSubmitted = myPlayer?.hasSubmitted == true
 
     val renderDraftScreen: @Composable (Screen.Draft, Modifier) -> Unit = { draftScreen, modifier ->
@@ -238,55 +187,56 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
             },
             onAcceptClick = {
                 if (isUploadingDraft) return@DraftScreen
+                val currentRoom = currentRoomCode ?: gameState.roomCode
+                if (currentRoom.isNullOrBlank() || activePlayerId.isBlank()) {
+                    draftSubmissionError = "Érvénytelen szoba vagy játékos azonosító"
+                    return@DraftScreen
+                }
                 isUploadingDraft = true
                 draftSubmissionError = null
                 scope.launch(Dispatchers.IO) {
-                    val playerId = myPlayerId
-                    val parts = draftScreen.lobby.hostAddress.split(":")
-                    val ip = parts[0]
-                    val port = parts.getOrNull(1)?.toIntOrNull() ?: 5000
-
                     var uploadError: String? = null
                     try {
                         for (photo in draftPhotos) {
                             val bytes = photo.uri?.let { uri ->
                                 MediaStoreHelper.readCompressedBytesFromUri(context, uri)
-                            } ?: if (photo.uri == null) {
+                                    ?: MediaStoreHelper.readBytesFromUri(context, uri)
+                            } ?: MediaStoreHelper.createPlaceholderImageBytes(
+                                imageNumber = photo.imageNumber,
+                                colorIndex = photo.colorIndex,
+                            )
+
+                            val finalBytes = if (bytes.isEmpty()) {
                                 MediaStoreHelper.createPlaceholderImageBytes(
                                     imageNumber = photo.imageNumber,
                                     colorIndex = photo.colorIndex,
                                 )
                             } else {
-                                null
+                                bytes
                             }
 
-                            if (bytes == null) {
-                                uploadError = "Nem sikerült beolvasni az egyik kiválasztott képet."
+                            val result = gameClient.uploadImage(
+                                hostIp = serverHost,
+                                port = serverPort,
+                                roomCode = currentRoom,
+                                playerId = activePlayerId,
+                                imageBytes = finalBytes,
+                            )
+                            if (result.isFailure) {
+                                uploadError = result.exceptionOrNull()?.localizedMessage
+                                    ?: "Nem sikerült feltölteni a képet."
                                 break
-                            }
-
-                            if (isHost) {
-                                hostServer.registerUpload(playerId, bytes)
-                            } else {
-                                val result = gameClient.uploadImage(ip, port, playerId, bytes)
-                                if (result.isFailure) {
-                                    uploadError = result.exceptionOrNull()?.localizedMessage
-                                        ?: "Nem sikerült feltölteni a képet."
-                                    break
-                                }
                             }
                         }
 
                         if (uploadError == null) {
-                            if (isHost) {
-                                hostServer.submitDraft(playerId)
-                            } else if (!gameClient.submitDraft(playerId)) {
+                            if (!gameClient.submitDraft(activePlayerId)) {
                                 uploadError = gameClient.clientError.value
                                     ?: "Nem sikerült elküldeni a kész jelzést."
                             }
                         }
                     } finally {
-                        kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        withContext(Dispatchers.Main) {
                             isUploadingDraft = false
                             draftSubmissionError = uploadError
                             if (uploadError == null) {
@@ -309,16 +259,13 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
                 if (gameState.currentRound != null) {
                     GuessingScreen(
                         hostAddress = hostAddress,
+                        roomCode = currentRoomCode ?: gameState.roomCode ?: "",
                         roundInfo = gameState.currentRound!!,
                         players = gameState.players,
-                        myPlayerId = myPlayerId,
+                        myPlayerId = activePlayerId,
                         onGuessSubmit = { guessedId ->
                             scope.launch(Dispatchers.IO) {
-                                if (isHost) {
-                                    hostServer.submitGuess(myPlayerId, guessedId)
-                                } else {
-                                    gameClient.submitGuess(myPlayerId, guessedId)
-                                }
+                                gameClient.submitGuess(activePlayerId, guessedId)
                             }
                         },
                         modifier = screenModifier,
@@ -330,13 +277,14 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
                 if (gameState.currentRound != null) {
                     RoundResultScreen(
                         hostAddress = hostAddress,
+                        roomCode = currentRoomCode ?: gameState.roomCode ?: "",
                         roundInfo = gameState.currentRound!!,
                         players = gameState.players,
                         isHost = isHost,
                         onNextRoundClick = {
-                            scope.launch(Dispatchers.IO) {
-                                if (isHost) {
-                                    hostServer.nextRound()
+                            if (isHost) {
+                                scope.launch(Dispatchers.IO) {
+                                    gameClient.nextRound()
                                 }
                             }
                         },
@@ -349,10 +297,9 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
                 if (isViewingLobbyAfterGame && activeLobby != null && !isHost) {
                     LobbyScreen(
                         isHost = false,
-                        roomName = activeLobby.roomName,
-                        hostAddress = activeLobby.hostAddress,
+                        roomCode = currentRoomCode ?: gameState.roomCode ?: "",
                         isServerRunning = isConnected,
-                        serverError = null,
+                        serverError = clientError,
                         players = gameState.players,
                         myPlayerHasSubmitted = hasSubmitted,
                         onSelectPhotosClick = {},
@@ -366,9 +313,9 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
                         players = gameState.players,
                         isHost = isHost,
                         onRestartClick = {
-                            scope.launch(Dispatchers.IO) {
-                                if (isHost) {
-                                    hostServer.restartGame()
+                            if (isHost) {
+                                scope.launch(Dispatchers.IO) {
+                                    gameClient.restartGame()
                                 }
                             }
                         },
@@ -390,18 +337,16 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
                             onHostClick = {
                                 val displayName = playerName.trim()
                                 if (displayName.isNotEmpty()) {
-                                    val ip = HostServer.getLocalIpAddress() ?: "Nem található"
-                                    currentScreen = Screen.Lobby(
+                                    val lobbyScreen = Screen.Lobby(
                                         isHost = true,
                                         roomName = "$displayName szobája",
-                                        hostAddress = "$ip:5000",
+                                        hostAddress = hostAddress,
                                     )
+                                    currentScreen = lobbyScreen
                                     scope.launch(Dispatchers.IO) {
-                                        hostServer.start(
-                                            hostPlayerId = "host",
-                                            hostName = displayName,
-                                            discoveryRoomName = "$displayName szobája",
-                                        )
+                                        gameClient.connect(serverHost, serverPort) {
+                                            gameClient.createRoom(displayName)
+                                        }
                                     }
                                 }
                             },
@@ -416,20 +361,18 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
 
                     Screen.Join -> {
                         JoinScreen(
-                            hosts = discoveredHosts,
-                            isScanning = isScanning,
-                            onHostSelected = { host ->
-                                currentScreen = Screen.Lobby(
+                            onJoinClick = { code ->
+                                val displayName = playerName.trim()
+                                val lobbyScreen = Screen.Lobby(
                                     isHost = false,
-                                    roomName = host.name,
-                                    hostAddress = "${host.ipAddress}:${host.port}",
+                                    roomName = "Szoba $code",
+                                    hostAddress = hostAddress,
                                 )
-                            },
-                            onRefreshClick = {
-                                scope.launch {
-                                    isScanning = true
-                                    discoveredHosts = LanDiscovery.discoverHosts(context, timeoutMillis = 2000)
-                                    isScanning = false
+                                currentScreen = lobbyScreen
+                                scope.launch(Dispatchers.IO) {
+                                    gameClient.connect(serverHost, serverPort) {
+                                        gameClient.joinRoom(code, displayName)
+                                    }
                                 }
                             },
                             onBackClick = leaveToHome,
@@ -439,23 +382,20 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
                     }
 
                     is Screen.Lobby -> {
-                        val players = gameState.players
-
                         LobbyScreen(
-                            isHost = screen.isHost,
-                            roomName = screen.roomName,
-                            hostAddress = screen.hostAddress,
-                            isServerRunning = isServerRunning,
-                            serverError = serverError,
-                            players = players,
+                            isHost = isHost,
+                            roomCode = currentRoomCode ?: gameState.roomCode ?: "",
+                            isServerRunning = isConnected,
+                            serverError = clientError,
+                            players = gameState.players,
                             myPlayerHasSubmitted = hasSubmitted,
                             onSelectPhotosClick = {
                                 currentScreen = Screen.Draft(lobby = screen)
                             },
                             onStartGameClick = { totalRounds ->
-                                if (screen.isHost) {
+                                if (isHost) {
                                     scope.launch(Dispatchers.IO) {
-                                        hostServer.startGame(totalRounds)
+                                        gameClient.startGame(totalRounds)
                                     }
                                 }
                             },

@@ -47,6 +47,7 @@ import kotlin.math.ceil
 @Composable
 fun GuessingScreen(
     hostAddress: String,
+    roomCode: String = "",
     roundInfo: RoundInfo,
     players: List<Player>,
     myPlayerId: String,
@@ -58,7 +59,11 @@ fun GuessingScreen(
     val hasGuessed = myGuessId != null
 
     val guessedCount = players.count { it.currentGuessPlayerId != null }
-    val imageUrl = "http://$hostAddress/images/${roundInfo.imageId}"
+    val imageUrl = if (roomCode.isNotBlank()) {
+        "http://$hostAddress/images/$roomCode/${roundInfo.imageId}"
+    } else {
+        "http://$hostAddress/images/${roundInfo.imageId}"
+    }
     val votingDeadline = roundInfo.votingDeadlineEpochMillis
     var secondsLeft by remember(votingDeadline) {
         mutableIntStateOf(

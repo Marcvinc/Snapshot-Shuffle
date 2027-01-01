@@ -3,7 +3,7 @@ package com.marcvinc.snapshotshuffle.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class GamePhase{
+enum class GamePhase {
     LOBBY,
     DRAFT,
     GUESSING,
@@ -21,6 +21,7 @@ data class Player(
     val currentGuessPlayerId: String? = null,
     val currentGuessSubmittedAtEpochMillis: Long? = null,
 )
+
 @Serializable
 data class RoundInfo(
     val roundNumber: Int,
@@ -31,9 +32,10 @@ data class RoundInfo(
     val votingDeadlineEpochMillis: Long = 0L,
 )
 
-// Ez az egyetlen állapot, amit a Host folyamatosan szinkronizál minden klienssel.
+// Ez az állapot, amit a Szerver folyamatosan szinkronizál minden klienssel a szobában.
 @Serializable
 data class GameState(
+    val roomCode: String? = null,
     val phase: GamePhase = GamePhase.LOBBY,
     val players: List<Player> = emptyList(),
     val currentRound: RoundInfo? = null,
@@ -41,9 +43,12 @@ data class GameState(
 )
 
 @Serializable
-sealed class ClientMessage{
+sealed class ClientMessage {
     @Serializable
-    data class Join(val playerId: String, val name: String) : ClientMessage()
+    data class CreateRoom(val playerName: String) : ClientMessage()
+
+    @Serializable
+    data class JoinRoom(val roomCode: String, val playerName: String) : ClientMessage()
 
     @Serializable
     data class StartGame(val totalRounds: Int = 10) : ClientMessage()
@@ -63,6 +68,12 @@ sealed class ClientMessage{
 
 @Serializable
 sealed class ServerMessage {
+    @Serializable
+    data class RoomCreated(val roomCode: String, val playerId: String, val state: GameState) : ServerMessage()
+
+    @Serializable
+    data class RoomJoined(val roomCode: String, val playerId: String, val state: GameState) : ServerMessage()
+
     @Serializable
     data class StateUpdate(val state: GameState) : ServerMessage()
 

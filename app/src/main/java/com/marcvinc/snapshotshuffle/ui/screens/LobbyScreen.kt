@@ -1,5 +1,9 @@
 package com.marcvinc.snapshotshuffle.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +21,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -24,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.marcvinc.snapshotshuffle.model.Player
@@ -33,8 +40,7 @@ import com.marcvinc.snapshotshuffle.ui.theme.SnapshotShuffleTheme
 @Composable
 fun LobbyScreen(
     isHost: Boolean,
-    roomName: String,
-    hostAddress: String,
+    roomCode: String,
     isServerRunning: Boolean,
     players: List<Player>,
     myPlayerHasSubmitted: Boolean,
@@ -47,69 +53,88 @@ fun LobbyScreen(
 ) {
     var selectedRounds by remember { mutableIntStateOf(10) }
     val allReady = players.isNotEmpty() && players.all { it.hasSubmitted }
+    val context = LocalContext.current
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .padding(24.dp),
     ) {
-        Text(
-            text = roomName,
-            style = MaterialTheme.typography.headlineMedium,
-        )
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Text(
-            text = if (isHost) "Te vagy a host" else "Csatlakozva a szobához",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(
+                    text = "Snapshot Shuffle",
+                    style = MaterialTheme.typography.headlineMedium,
+                )
+                Text(
+                    text = if (isHost) "Te vagy a szobagazda" else "Csatlakozva a szobához",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 
+        // Szobakód kártya
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
             ),
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = if (isHost) {
-                        when {
-                            serverError != null -> "Szerver hiba"
-                            isServerRunning -> "Szerver fut"
-                            else -> "Szerver indítása..."
-                        }
-                    } else {
-                        "Host címe"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = when {
-                        isHost && serverError != null -> MaterialTheme.colorScheme.error
-                        !isHost || isServerRunning -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = hostAddress,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                if (isHost && serverError != null) {
-                    Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
                     Text(
-                        text = serverError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        text = "SZOBAKÓD",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
-                } else if (isHost && isServerRunning && !hostAddress.startsWith("Nem található")) {
-                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Teszt: http://$hostAddress/ping",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = roomCode.ifBlank { "..." },
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+
+                TextButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = ClipData.newPlainText("Szobakód", roomCode)
+                        clipboard.setPrimaryClip(clip)
+                        Toast.makeText(context, "Szobakód kimásolva!", Toast.LENGTH_SHORT).show()
+                    },
+                    enabled = roomCode.isNotBlank(),
+                ) {
+                    Text("Másolás", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (serverError != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                ),
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(
+                        text = "Szerver hiba: $serverError",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                 }
             }
@@ -137,7 +162,7 @@ fun LobbyScreen(
 
         if (isGameFinished) {
             Text(
-                text = "A játék véget ért. Várakozás a hostra, hogy új játékot indítson.",
+                text = "A játék véget ért. Várakozás az új játék indítására.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -199,7 +224,7 @@ fun LobbyScreen(
             }
         } else if (!isGameFinished) {
             Text(
-                text = if (allReady) "Mindenki kész! Várakozás a hostra..." else "Válaszd ki a képeidet a folytatáshoz...",
+                text = if (allReady) "Mindenki kész! Várakozás a szobagazdára..." else "Válaszd ki a képeidet a folytatáshoz...",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -255,29 +280,10 @@ private fun LobbyHostPreview() {
     SnapshotShuffleTheme {
         LobbyScreen(
             isHost = true,
-            roomName = "Dani szobája",
-            hostAddress = "192.168.1.42:5000",
+            roomCode = "X9K2",
             isServerRunning = true,
             players = MockData.players,
             myPlayerHasSubmitted = false,
-            onSelectPhotosClick = {},
-            onStartGameClick = {},
-            onLeaveClick = {},
-        )
-    }
-}
-
-@Preview(showBackground = true)
-@Composable
-private fun LobbyGuestPreview() {
-    SnapshotShuffleTheme {
-        LobbyScreen(
-            isHost = false,
-            roomName = "Marci szobája",
-            hostAddress = "192.168.1.42:5000",
-            isServerRunning = true,
-            players = MockData.players,
-            myPlayerHasSubmitted = true,
             onSelectPhotosClick = {},
             onStartGameClick = {},
             onLeaveClick = {},

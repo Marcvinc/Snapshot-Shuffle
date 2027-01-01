@@ -43,30 +43,59 @@ class GameClient {
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
+    private val _myPlayerId = MutableStateFlow<String?>(null)
+    val myPlayerId: StateFlow<String?> = _myPlayerId.asStateFlow()
+
+    private val _roomCode = MutableStateFlow<String?>(null)
+    val roomCode: StateFlow<String?> = _roomCode.asStateFlow()
+
     private val _clientError = MutableStateFlow<String?>(null)
     val clientError: StateFlow<String?> = _clientError.asStateFlow()
 
+    companion object {
+        const val DEFAULT_SERVER_HOST = "89.168.74.136"
+        const val DEFAULT_SERVER_PORT = 25565
+    }
+
     /**
-     * Csatlakozik a megadott host WebSocket szerveréhez (`ws://<hostIp>:<port>/game`).
-     * A függvény addig fut suspend üzemmódban, amíg a kapcsolat él, vagy hiba nem történik.
+     * Csatlakozik a központi szerver WebSocket szolgáltatásához (`ws://<hostIp>:<port>/game`).
      */
-    suspend fun connect(hostIp: String, port: Int = 5000) {
+    suspend fun connect(
+        hostIp: String = DEFAULT_SERVER_HOST,
+        port: Int = DEFAULT_SERVER_PORT,
+        onConnected: (suspend () -> Unit)? = null,
+    ) {
         _clientError.value = null
         try {
             client.webSocket(urlString = "ws://$hostIp:$port/game") {
                 session = this
                 _isConnected.value = true
+                onConnected?.invoke()
 
                 for (frame in incoming) {
                     if (frame is Frame.Text) {
                         val text = frame.readText()
                         try {
                             when (val serverMsg = json.decodeFromString<ServerMessage>(text)) {
+                                is ServerMessage.RoomCreated -> {
+                                    val created = serverMsg as ServerMessage.RoomCreated
+                                    _roomCode.value = created.roomCode
+                                    _myPlayerId.value = created.playerId
+                                    _gameState.value = created.state
+                                }
+                                is ServerMessage.RoomJoined -> {
+                                    val joined = serverMsg as ServerMessage.RoomJoined
+                                    _roomCode.value = joined.roomCode
+                                    _myPlayerId.value = joined.playerId
+                                    _gameState.value = joined.state
+                                }
                                 is ServerMessage.StateUpdate -> {
-                                    _gameState.value = serverMsg.state
+                                    val update = serverMsg as ServerMessage.StateUpdate
+                                    _gameState.value = update.state
                                 }
                                 is ServerMessage.Error -> {
-                                    _clientError.value = serverMsg.message
+                                    val err = serverMsg as ServerMessage.Error
+                                    _clientError.value = err.message
                                 }
                             }
                         } catch (e: Exception) {
@@ -81,6 +110,8 @@ class GameClient {
             session = null
             _isConnected.value = false
             _gameState.value = GameState()
+            _roomCode.value = null
+            _myPlayerId.value = null
         }
     }
 
@@ -95,6 +126,8 @@ class GameClient {
             session = null
             _isConnected.value = false
             _gameState.value = GameState()
+            _roomCode.value = null
+            _myPlayerId.value = null
             _clientError.value = null
         }
     }
@@ -114,10 +147,14 @@ class GameClient {
         }
     }
 
-    // --- Segédfüggvények a ClientMessage típusok küldéséhez ---
+    // --- Segédfüggvények ClientMessage üzenetek küldéséhez ---
 
-    suspend fun join(playerId: String, name: String): Boolean {
-        return sendMessage(ClientMessage.Join(playerId, name))
+    suspend fun createRoom(playerName: String): Boolean {
+        return sendMessage(ClientMessage.CreateRoom(playerName))
+    }
+
+    suspend fun joinRoom(roomCode: String, playerName: String): Boolean {
+        return sendMessage(ClientMessage.JoinRoom(roomCode.uppercase().trim(), playerName))
     }
 
     suspend fun startGame(totalRounds: Int = 10): Boolean {
@@ -141,16 +178,12 @@ class GameClient {
     }
 
     /**
-     * Kép feltöltése a hostnak (`POST /upload` multipart kérésként).
-     * @param hostIp A szerver IP címe
-     * @param port A szerver portja (alapértelmezetten 5000)
-     * @param playerId A feltöltő játékos azonosítója
-     * @param imageBytes A kép nyers bájtai (JPEG/PNG)
-     * @return [Result.success] a szerver által visszaadott imageId-val, vagy [Result.failure] hiba esetén.
+     * Kép feltöltése a felhős szervernek (`POST /upload` multipart kérésként).
      */
     suspend fun uploadImage(
-        hostIp: String,
-        port: Int = 5000,
+        hostIp: String = DEFAULT_SERVER_HOST,
+        port: Int = DEFAULT_SERVER_PORT,
+        roomCode: String,
         playerId: String,
         imageBytes: ByteArray
     ): Result<String> {
@@ -159,6 +192,7 @@ class GameClient {
                 setBody(
                     MultiPartFormDataContent(
                         formData {
+                            append("roomCode", roomCode)
                             append("playerId", playerId)
                             append(
                                 key = "image",
@@ -189,9 +223,6 @@ class GameClient {
         }
     }
 
-    /**
-     * Leállítja a teljes HTTP kliens erőforrásokat.
-     */
     fun close() {
         client.close()
     }

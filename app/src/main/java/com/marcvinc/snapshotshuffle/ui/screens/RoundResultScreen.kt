@@ -34,6 +34,7 @@ import com.marcvinc.snapshotshuffle.model.RoundInfo
 @Composable
 fun RoundResultScreen(
     hostAddress: String,
+    roomCode: String = "",
     roundInfo: RoundInfo,
     players: List<Player>,
     isHost: Boolean,
@@ -41,7 +42,11 @@ fun RoundResultScreen(
     modifier: Modifier = Modifier,
 ) {
     val correctPlayer = players.find { it.id == roundInfo.correctPlayerId }
-    val imageUrl = "http://$hostAddress/images/${roundInfo.imageId}"
+    val imageUrl = if (roomCode.isNotBlank()) {
+        "http://$hostAddress/images/$roomCode/${roundInfo.imageId}"
+    } else {
+        "http://$hostAddress/images/${roundInfo.imageId}"
+    }
 
     Column(
         modifier = modifier
