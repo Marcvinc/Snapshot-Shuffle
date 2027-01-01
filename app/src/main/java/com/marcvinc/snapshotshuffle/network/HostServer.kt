@@ -112,6 +112,7 @@ class HostServer(
             if (server != null) return
             _serverError.value = null
             if (hostPlayerId != null && hostName != null) {
+                clearUploadedImages()
                 gameEngine.clear()
                 gameEngine.joinPlayer(hostPlayerId, hostName)
             }
@@ -146,9 +147,17 @@ class HostServer(
                             is PartData.FileItem -> {
                                 val imageId = UUID.randomUUID().toString()
                                 val file = File(imagesDir, "$imageId.jpg")
-                                val bytes = part.streamProvider().readBytes()
-                                file.writeBytes(bytes)
-                                savedImageId = imageId
+                                try {
+                                    part.streamProvider().use { input ->
+                                        file.outputStream().use { output ->
+                                            input.copyTo(output)
+                                        }
+                                    }
+                                    savedImageId = imageId
+                                } catch (e: Exception) {
+                                    file.delete()
+                                    throw e
+                                }
                             }
                             else -> Unit
                         }
@@ -158,8 +167,11 @@ class HostServer(
                     if (savedImageId != null) {
                         val finalPlayerId = playerId
                         if (!finalPlayerId.isNullOrBlank()) {
+                            val previousState = gameEngine.state.value
                             val newState = gameEngine.registerUpload(finalPlayerId, savedImageId!!)
-                            broadcastState(newState)
+                            if (newState != previousState) {
+                                broadcastState(newState)
+                            }
                         }
                         call.respond(HttpStatusCode.OK, """{"imageId":"$savedImageId"}""")
                     } else {
@@ -170,8 +182,12 @@ class HostServer(
                 //Kép lekérése (host -> all client)
                 get("/images/{id}") {
                     val id = call.parameters["id"]
-                    val file = File(imagesDir, "$id.jpg")
-                    if (id != null && file.exists()) {
+                    val isValidId = !id.isNullOrBlank() &&
+                        !id.contains("/") &&
+                        !id.contains("\\") &&
+                        !id.contains("..")
+                    val file = if (isValidId) File(imagesDir, "$id.jpg") else null
+                    if (file != null && file.exists()) {
                         call.respondFile(file)
                     } else {
                         call.respond(HttpStatusCode.NotFound, "Kép nem található")
@@ -219,8 +235,11 @@ class HostServer(
         val imageId = UUID.randomUUID().toString()
         val file = File(imagesDir, "$imageId.jpg")
         file.writeBytes(imageBytes)
+        val previousState = gameEngine.state.value
         val newState = gameEngine.registerUpload(playerId, imageId)
-        broadcastState(newState)
+        if (newState != previousState) {
+            broadcastState(newState)
+        }
         return imageId
     }
 
@@ -240,6 +259,7 @@ class HostServer(
     }
 
     suspend fun restartGame() {
+        clearUploadedImages()
         val newState = gameEngine.restartGame()
         broadcastState(newState)
     }
@@ -312,13 +332,30 @@ class HostServer(
 
 
     suspend fun broadcast(message: String) {
-        val frame = Frame.Text(message)
+        val deadSessions = mutableListOf<DefaultWebSocketServerSession>()
         sessions.forEach { session ->
             try {
-                session.send(frame)
+                session.send(Frame.Text(message))
             } catch (_: Exception) {
-                // Ha egy kliens közben lecsatlakozott
+                // Ha egy kliens közben lecsatlakozott, eltávolítjuk
+                deadSessions.add(session)
             }
+        }
+        deadSessions.forEach { session ->
+            sessions.remove(session)
+            sessionPlayers.remove(session)
+        }
+    }
+
+    private fun clearUploadedImages() {
+        try {
+            imagesDir.listFiles()?.forEach { file ->
+                file.delete()
+            }
+            if (!imagesDir.exists()) {
+                imagesDir.mkdirs()
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -335,6 +372,7 @@ class HostServer(
             server = null
             sessions.clear()
             sessionPlayers.clear()
+            clearUploadedImages()
             gameEngine.clear()
             _isRunning.value = false
             _serverError.value = null

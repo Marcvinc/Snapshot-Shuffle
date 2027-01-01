@@ -85,6 +85,7 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
     var draftPhotos by remember { mutableStateOf(MockData.randomDraftPhotos()) }
     var selectedDraftSlots by remember { mutableStateOf(emptySet<Int>()) }
     var draftSubmissionError by remember { mutableStateOf<String?>(null) }
+    var isUploadingDraft by remember { mutableStateOf(false) }
 
     val activeLobby = when (val screen = currentScreen) {
         is Screen.Lobby -> screen
@@ -236,6 +237,8 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
                 }
             },
             onAcceptClick = {
+                if (isUploadingDraft) return@DraftScreen
+                isUploadingDraft = true
                 draftSubmissionError = null
                 scope.launch(Dispatchers.IO) {
                     val playerId = myPlayerId
@@ -244,48 +247,51 @@ private fun SnapshotShuffleApp(hostServer: HostServer, gameClient: GameClient) {
                     val port = parts.getOrNull(1)?.toIntOrNull() ?: 5000
 
                     var uploadError: String? = null
-                    for (photo in draftPhotos) {
-                        val bytes = photo.uri?.let { uri ->
-                            MediaStoreHelper.readBytesFromUri(context, uri)
-                        } ?: if (photo.uri == null) {
-                            MediaStoreHelper.createPlaceholderImageBytes(
-                                imageNumber = photo.imageNumber,
-                                colorIndex = photo.colorIndex,
-                            )
-                        } else {
-                            null
-                        }
+                    try {
+                        for (photo in draftPhotos) {
+                            val bytes = photo.uri?.let { uri ->
+                                MediaStoreHelper.readCompressedBytesFromUri(context, uri)
+                            } ?: if (photo.uri == null) {
+                                MediaStoreHelper.createPlaceholderImageBytes(
+                                    imageNumber = photo.imageNumber,
+                                    colorIndex = photo.colorIndex,
+                                )
+                            } else {
+                                null
+                            }
 
-                        if (bytes == null) {
-                            uploadError = "Nem sikerült beolvasni az egyik kiválasztott képet."
-                            break
-                        }
-
-                        if (isHost) {
-                            hostServer.registerUpload(playerId, bytes)
-                        } else {
-                            val result = gameClient.uploadImage(ip, port, playerId, bytes)
-                            if (result.isFailure) {
-                                uploadError = result.exceptionOrNull()?.localizedMessage
-                                    ?: "Nem sikerült feltölteni a képet."
+                            if (bytes == null) {
+                                uploadError = "Nem sikerült beolvasni az egyik kiválasztott képet."
                                 break
                             }
-                        }
-                    }
 
-                    if (uploadError == null) {
-                        if (isHost) {
-                            hostServer.submitDraft(playerId)
-                        } else if (!gameClient.submitDraft(playerId)) {
-                            uploadError = gameClient.clientError.value
-                                ?: "Nem sikerült elküldeni a kész jelzést."
+                            if (isHost) {
+                                hostServer.registerUpload(playerId, bytes)
+                            } else {
+                                val result = gameClient.uploadImage(ip, port, playerId, bytes)
+                                if (result.isFailure) {
+                                    uploadError = result.exceptionOrNull()?.localizedMessage
+                                        ?: "Nem sikerült feltölteni a képet."
+                                    break
+                                }
+                            }
                         }
-                    }
 
-                    kotlinx.coroutines.withContext(Dispatchers.Main) {
-                        draftSubmissionError = uploadError
                         if (uploadError == null) {
-                            currentScreen = draftScreen.lobby
+                            if (isHost) {
+                                hostServer.submitDraft(playerId)
+                            } else if (!gameClient.submitDraft(playerId)) {
+                                uploadError = gameClient.clientError.value
+                                    ?: "Nem sikerült elküldeni a kész jelzést."
+                            }
+                        }
+                    } finally {
+                        kotlinx.coroutines.withContext(Dispatchers.Main) {
+                            isUploadingDraft = false
+                            draftSubmissionError = uploadError
+                            if (uploadError == null) {
+                                currentScreen = draftScreen.lobby
+                            }
                         }
                     }
                 }

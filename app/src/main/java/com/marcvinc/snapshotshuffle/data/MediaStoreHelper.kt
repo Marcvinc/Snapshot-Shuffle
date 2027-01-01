@@ -3,13 +3,17 @@ package com.marcvinc.snapshotshuffle.data
 import android.content.ContentUris
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.MediaStore
 import java.io.ByteArrayOutputStream
+import kotlin.math.max
 
 object MediaStoreHelper {
     private val placeholderColors = intArrayOf(
@@ -62,6 +66,121 @@ object MediaStoreHelper {
     }
 
     /**
+     * Kép átméretezése, EXIF tájolás javítása és JPEG tömörítése küldéshez.
+     * Egy 5-10 MB-os fotóból tipikusan ~100-250 KB lesz.
+     */
+    fun readCompressedBytesFromUri(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int = 1080,
+        jpegQuality: Int = 75,
+    ): ByteArray? {
+        var sampledBitmap: Bitmap? = null
+        var orientedBitmap: Bitmap? = null
+        var scaledBitmap: Bitmap? = null
+        return try {
+            val bounds = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                BitmapFactory.decodeStream(inputStream, null, bounds)
+            } ?: return null
+
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                return null
+            }
+
+            val sampleSize = calculateInSampleSize(
+                width = bounds.outWidth,
+                height = bounds.outHeight,
+                maxDimension = maxDimension,
+            )
+
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+            }
+            sampledBitmap = context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                BitmapFactory.decodeStream(inputStream, null, decodeOptions)
+            } ?: return null
+
+            val rotationDegrees = readExifRotationDegrees(context, uri)
+            orientedBitmap = if (rotationDegrees != 0f) {
+                val matrix = Matrix().apply { postRotate(rotationDegrees) }
+                Bitmap.createBitmap(
+                    sampledBitmap,
+                    0,
+                    0,
+                    sampledBitmap.width,
+                    sampledBitmap.height,
+                    matrix,
+                    true,
+                )
+            } else {
+                sampledBitmap
+            }
+
+            val longestEdge = max(orientedBitmap.width, orientedBitmap.height)
+            scaledBitmap = if (longestEdge > maxDimension) {
+                val scale = maxDimension.toFloat() / longestEdge.toFloat()
+                val targetWidth = (orientedBitmap.width * scale).toInt().coerceAtLeast(1)
+                val targetHeight = (orientedBitmap.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(orientedBitmap, targetWidth, targetHeight, true)
+            } else {
+                orientedBitmap
+            }
+
+            ByteArrayOutputStream().use { output ->
+                if (!scaledBitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, output)) {
+                    null
+                } else {
+                    output.toByteArray()
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        } finally {
+            if (scaledBitmap != null && scaledBitmap !== orientedBitmap && scaledBitmap !== sampledBitmap) {
+                scaledBitmap.recycle()
+            }
+            if (orientedBitmap != null && orientedBitmap !== sampledBitmap) {
+                orientedBitmap.recycle()
+            }
+            sampledBitmap?.recycle()
+        }
+    }
+
+    private fun calculateInSampleSize(width: Int, height: Int, maxDimension: Int): Int {
+        var inSampleSize = 1
+        var halfWidth = width / 2
+        var halfHeight = height / 2
+        while (halfWidth / inSampleSize >= maxDimension || halfHeight / inSampleSize >= maxDimension) {
+            inSampleSize *= 2
+        }
+        return inSampleSize
+    }
+
+    private fun readExifRotationDegrees(context: Context, uri: Uri): Float {
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                when (
+                    ExifInterface(inputStream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    )
+                ) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } ?: 0f
+        } catch (_: Exception) {
+            0f
+        }
+    }
+
+    /**
      * Kép nyers bájtrendjének beolvasása URI alapján (küldéshez a szervernek).
      */
     fun readBytesFromUri(context: Context, uri: Uri): ByteArray? {
@@ -97,7 +216,7 @@ object MediaStoreHelper {
             canvas.drawText("#$imageNumber", centerX, firstBaseline + 48f, paint)
 
             return ByteArrayOutputStream().use { output ->
-                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)) {
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 75, output)) {
                     "Nem sikerült a helyettesítő kép JPEG-ként történő kódolása"
                 }
                 output.toByteArray()
